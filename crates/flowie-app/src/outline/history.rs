@@ -57,12 +57,24 @@ impl Outline {
         cx.notify();
     }
 
-    pub(super) fn commit_typing(&mut self, id: NodeId, before: Option<Caret>, cx: &mut Context<Self>) {
+    pub(super) fn commit_typing(
+        &mut self,
+        id: NodeId,
+        before: Option<Caret>,
+        query: Option<flowie_core::Query>,
+        was_match: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.see_around(id);
         let after = self.caret();
         self.ws.commit_typing(id, before, after);
-        if !self.query.is_empty() {
-            self.refresh(false);
+        if let Some(query) = query {
+            self.remeasure_search_edit(id);
+            if self.search_edit_pending.is_some() || query.depends_on_search_context() || was_match != query.matches(self.ws.tree.node(id))
+            {
+                self.search_task = None;
+                self.search_edit_pending = Some(id);
+            }
         }
         cx.notify();
     }

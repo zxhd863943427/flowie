@@ -347,10 +347,15 @@ impl Tree {
     /// Register virtual ids produced by `flatten` (kept across refreshes so
     /// ids held by the caret stay valid).
     pub fn add_virtuals(&mut self, map: impl IntoIterator<Item = (NodeId, NodeId)>) {
-        self.virtuals.extend(map);
+        self.extend_virtuals(map);
         if self.virtuals.len() > 200_000 {
             self.virtuals.retain(|_, real| self.nodes.contains_key(real));
         }
+    }
+
+    /// Register a streaming batch. Normal view refreshes handle pruning.
+    pub fn extend_virtuals(&mut self, map: impl IntoIterator<Item = (NodeId, NodeId)>) {
+        self.virtuals.extend(map);
     }
 
     /// A reachable node.

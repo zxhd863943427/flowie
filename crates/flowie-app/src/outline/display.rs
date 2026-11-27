@@ -37,6 +37,10 @@ impl Outline {
     }
 
     fn refresh_with(&mut self, animate: bool, mut reset_list: bool) {
+        self.match_jump_task = None;
+        self.match_jump_hits = None;
+        self.search_task = None;
+        self.search_edit_pending = None;
         // Never draw a page that no longer exists (deleted while zoomed into it).
         if self.zoom != ROOT && !self.ws.tree.contains(self.zoom) {
             self.zoom = ROOT;
@@ -45,6 +49,55 @@ impl Outline {
         let opts = self.view_options();
         self.highlight_terms = opts.query.as_ref().map(|q| q.highlight_terms()).unwrap_or_default();
         let (new_rows, virtuals) = flowie_core::flatten_mapped(&self.ws.tree, self.zoom, &opts);
+        self.install_rows(new_rows, virtuals, animate, reset_list);
+    }
+
+    pub(super) fn remeasure_search_edit(&mut self, id: NodeId) {
+        if self.ws.tree.source(self.zoom) == id {
+            self.list.remeasure_items(0..HEAD);
+        }
+        let editing = self.editing_node();
+        for row in std::iter::once(id).chain(editing).chain(self.ws.tree.mirrors_of(id)) {
+            if let Some(index) = self.display_index(row) {
+                self.heights.changed_rows.insert(index);
+            }
+        }
+    }
+
+    pub(super) fn clear_search_rows(&mut self, terms: Vec<String>) {
+        self.highlight_terms = terms;
+        self.rows.clear();
+        self.display.clear();
+        self.row_pos.clear();
+        self.display_pos.clear();
+        self.list.reset(HEAD + 1);
+        self.heights.invalidate();
+    }
+
+    pub(super) fn append_search_rows(&mut self, rows: Vec<Row>, virtuals: Vec<(NodeId, NodeId)>) {
+        if rows.is_empty() {
+            return;
+        }
+        if !virtuals.is_empty() {
+            self.ws.tree.extend_virtuals(virtuals);
+        }
+        let start = self.rows.len();
+        let count = rows.len();
+        for (index, row) in (start..).zip(rows) {
+            self.row_pos.insert(row.id, index);
+            self.display_pos.insert(row.id, index);
+            self.rows.push(row);
+            self.display.push(DisplayRow { row, leaving: false });
+        }
+        let footer = start + HEAD;
+        let top = self.list.logical_scroll_top();
+        self.list.splice(footer..footer, count);
+        if top.item_ix == footer {
+            self.list.scroll_to(gpui::ListOffset { item_ix: footer, offset_in_item: px(0.) });
+        }
+    }
+
+    pub(super) fn install_rows(&mut self, new_rows: Vec<Row>, virtuals: Vec<(NodeId, NodeId)>, animate: bool, reset_list: bool) {
         self.ws.tree.add_virtuals(virtuals);
         // Rows growing in or shrinking out are each drawn every frame until done, so
         // folding a big subtree (or expand all) would animate thousands at once and

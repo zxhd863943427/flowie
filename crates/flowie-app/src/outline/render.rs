@@ -163,7 +163,7 @@ impl Outline {
     /// and the no-match hint of a search. Empty on Home.
     pub(super) fn render_page_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let title = self.render_title(window, cx);
-        let empty_hint = (self.rows.is_empty() && !self.query.is_empty())
+        let empty_hint = (self.search_task.is_none() && self.rows.is_empty() && !self.query.is_empty())
             .then(|| div().px(px(PAD_X + 24.)).py_4().text_color(self.theme.muted).child(t!("outline.no_match", query = self.query)));
         div().children(title).children(empty_hint).into_any_element()
     }
@@ -317,6 +317,12 @@ impl Outline {
 
 impl Render for Outline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(id) = self.search_edit_pending {
+            if self.editing_node().map(|node| self.ws.tree.source(node)) != Some(id) {
+                self.search_edit_pending = None;
+                self.start_search_scan(true, cx);
+            }
+        }
         self.tick();
         let theme = self.theme;
 

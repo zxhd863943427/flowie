@@ -1,7 +1,9 @@
 //! Pickers: a modal palette (jump to a bullet, move to, link to, mirror)
 //! and an inline popup at the caret (slash commands, tag/link completion).
 
-use flowie_core::{markup, BlockKind, NodeId, ROOT};
+use std::collections::BinaryHeap;
+
+use flowie_core::{markup, BlockKind, Node, NodeId, Tree, ROOT};
 use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, Window};
 
 use crate::app::i18n::t;
@@ -77,6 +79,7 @@ pub struct Palette {
     pub query: String,
     pub selected: usize,
     pub entries: Vec<Entry>,
+    searching: bool,
     /// Where the caret was before opening, restored on close.
     pub return_to: Option<(Target, usize)>,
 }
@@ -107,16 +110,83 @@ pub fn node_label(o: &Outline, id: NodeId) -> String {
     }
 }
 
-impl Outline {
-    /// "New page “q”" when `q` is not empty and no bullet's text is exactly `q`.
-    pub fn new_page_entry(&self, q: &str) -> Option<Entry> {
-        let name = q.trim();
-        if name.is_empty() {
-            return None;
+pub(crate) struct RankedQuery {
+    words: Vec<String>,
+    exact_name: Option<String>,
+    limit: usize,
+    exclude: Vec<NodeId>,
+    forbidden: Vec<NodeId>,
+}
+
+#[derive(Default)]
+pub(crate) struct RankedHits {
+    best: BinaryHeap<(i64, NodeId)>,
+    pub exact: bool,
+}
+
+impl RankedHits {
+    pub fn ids(self) -> Vec<NodeId> {
+        self.best.into_sorted_vec().into_iter().map(|(_, id)| id).collect()
+    }
+}
+
+impl RankedQuery {
+    pub fn new(q: &str, limit: usize, exclude: Vec<NodeId>, forbidden: Vec<NodeId>, create: bool) -> Self {
+        Self {
+            words: q.split_whitespace().map(str::to_lowercase).collect(),
+            exact_name: create.then(|| q.trim().to_lowercase()),
+            limit,
+            exclude,
+            forbidden,
         }
-        let lower = name.to_lowercase();
-        let exists = self.ws.tree.nodes().any(|n| n.mirror == ROOT && markup::plain_text(&n.text).trim().to_lowercase() == lower);
-        (!exists).then(|| Entry {
+    }
+
+    pub fn visit(&self, hits: &mut RankedHits, tree: &Tree, n: &Node, depth: usize) {
+        if n.mirror != ROOT || n.text.is_empty() {
+            return;
+        }
+        let text = (!self.words.is_empty()).then(|| n.text.to_lowercase());
+        if !hits.exact {
+            if let Some((name, text)) = self.exact_name.as_ref().zip(text.as_ref()) {
+                // Only these characters can start a marker removed by plain_text.
+                hits.exact = if n.text.contains(['\\', '`', '[', '=', '{', '*', '~', '_']) {
+                    markup::plain_text(&n.text).trim().to_lowercase() == *name
+                } else {
+                    text.trim() == name
+                };
+            }
+        }
+        let prefix = if let Some(text) = text {
+            if !self.words.iter().all(|word| text.contains(word.as_str())) {
+                return;
+            }
+            text.starts_with(self.words[0].as_str())
+        } else {
+            false
+        };
+        if self.forbidden.contains(&n.id) || self.exclude.iter().any(|id| *id == n.id || tree.is_ancestor(*id, n.id)) {
+            return;
+        }
+        let mut score = n.text.len() as i64 + depth as i64 * 8 - (n.modified / 3_600_000) % 1000;
+        if !n.star.is_empty() {
+            score -= 1_000_000;
+        }
+        if prefix {
+            score -= 10_000;
+        }
+        let item = (score, n.id);
+        if hits.best.len() < self.limit {
+            hits.best.push(item);
+        } else if hits.best.peek().is_some_and(|worst| item < *worst) {
+            *hits.best.peek_mut().unwrap() = item;
+        }
+    }
+}
+
+impl Outline {
+    pub(crate) fn new_page_entry(&self, q: &str) -> Option<Entry> {
+        let name = q.trim();
+        (!name.is_empty()).then(|| Entry {
             label: t!("palette.new_page", name = name),
             detail: t!("palette.on_home").into(),
             icon: "plus",
@@ -138,49 +208,111 @@ impl Outline {
         self.toast(t!("toast.page_created", name = node_label(self, page)));
     }
 
-    /// Bullets matching `query` (every word must appear), best matches first.
-    pub fn search_nodes(&self, query: &str, limit: usize, exclude: &[NodeId]) -> Vec<NodeId> {
-        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
-        let mut scored: Vec<(i64, NodeId)> = Vec::new();
-        for n in self.ws.tree.nodes() {
-            if n.mirror != ROOT || exclude.iter().any(|e| *e == n.id || self.ws.tree.is_ancestor(*e, n.id)) {
-                continue;
-            }
-            if n.text.is_empty() {
-                continue;
-            }
-            let text = n.text.to_lowercase();
-            if !words.iter().all(|w| text.contains(w.as_str())) {
-                continue;
-            }
-            let mut score = 0i64;
-            if !n.star.is_empty() {
-                score -= 1_000_000;
-            }
-            if let Some(first) = words.first() {
-                if text.starts_with(first.as_str()) {
-                    score -= 10_000;
+    /// Run an outline scan in short UI turns. The cursor stores only the current path.
+    pub(crate) fn scan_nodes<S: Default + 'static>(
+        &self,
+        delay_ms: u64,
+        valid: impl Fn(&Self) -> bool + 'static,
+        visit: impl Fn(&mut S, &Tree, &Node, usize) + 'static,
+        finish: impl FnOnce(&mut Self, S, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<()> {
+        cx.spawn(async move |this, cx| {
+            use std::time::{Duration, Instant};
+            cx.background_executor().timer(Duration::from_millis(delay_ms)).await;
+            let mut revision = None;
+            let mut stack = Vec::new();
+            let mut state = S::default();
+            loop {
+                let done = this.update(cx, |outline, _| {
+                    if !valid(outline) {
+                        return true;
+                    }
+                    let tree = &outline.ws.tree;
+                    if revision != Some(tree.revision()) {
+                        revision = Some(tree.revision());
+                        stack.clear();
+                        stack.push((ROOT, 0));
+                        state = S::default();
+                    }
+                    let deadline = Instant::now() + Duration::from_millis(4);
+                    while let Some((parent, next)) = stack.last_mut() {
+                        if let Some(&id) = tree.children(*parent).get(*next) {
+                            *next += 1;
+                            visit(&mut state, tree, tree.node(id), stack.len() - 1);
+                            stack.push((id, 0));
+                        } else {
+                            stack.pop();
+                        }
+                        if Instant::now() >= deadline {
+                            return false;
+                        }
+                    }
+                    true
+                });
+                if done.unwrap_or(true) {
+                    break;
                 }
+                cx.background_executor().timer(Duration::from_millis(1)).await;
             }
-            score += n.text.len() as i64 + self.ws.tree.ancestors(n.id).len() as i64 * 8;
-            score -= (n.modified / 3_600_000) % 1000; // mild recency bias
-            scored.push((score, n.id));
-        }
-        scored.sort_unstable();
-        scored.into_iter().take(limit).map(|(_, id)| id).collect()
+            this.update(cx, |outline, cx| {
+                if valid(outline) {
+                    finish(outline, state, cx);
+                }
+            })
+            .ok();
+        })
     }
 
     pub fn open_palette(&mut self, mode: Mode, cx: &mut Context<Self>) {
         let return_to = self.edit.as_ref().map(|e| (e.target, e.caret()));
-        self.palette = Some(Palette { mode, query: String::new(), selected: 0, entries: Vec::new(), return_to });
+        self.palette = Some(Palette { mode, query: String::new(), selected: 0, entries: Vec::new(), searching: false, return_to });
         self.inline = None;
         self.block_saved = self.block.take();
         self.edit = Some(Edit::new(Target::Palette, 0));
-        self.refresh_palette();
+        self.refresh_palette(cx);
         cx.notify();
     }
 
-    pub fn refresh_palette(&mut self) {
+    pub fn refresh_palette(&mut self, cx: &mut Context<Self>) {
+        self.palette_search_task = None;
+        let Some(p) = self.palette.as_ref() else { return };
+        let q = p.query.clone();
+        let mode = p.mode.clone();
+        let empty = q.trim().is_empty();
+        if empty && !matches!(mode, Mode::ImportTo | Mode::MoveTo(_) | Mode::MirrorTo(_)) {
+            self.install_palette_entries(Vec::new(), false);
+            return;
+        }
+        self.palette.as_mut().unwrap().searching = true;
+        self.install_palette_entries(Vec::new(), false);
+
+        let exclude = match &mode {
+            Mode::MoveTo(ids) | Mode::MirrorTo(ids) => ids.clone(),
+            _ => Vec::new(),
+        };
+        let forbidden = match &mode {
+            Mode::Mirror { after } => self.ws.tree.ancestors(*after),
+            _ => Vec::new(),
+        };
+        let create = !empty && matches!(mode, Mode::Jump | Mode::MoveTo(_) | Mode::MirrorTo(_) | Mode::LinkTo { .. });
+        let rank = RankedQuery::new(&q, 40, exclude, forbidden, create);
+        self.palette_search_task = Some(self.scan_nodes(
+            60,
+            move |outline| outline.palette.as_ref().is_some_and(|p| p.mode == mode && p.query == q && p.searching),
+            move |state, tree, node, depth| rank.visit(state, tree, node, depth),
+            move |outline, state: RankedHits, cx| {
+                let exists = state.exact;
+                outline.palette.as_mut().unwrap().searching = false;
+                outline.install_palette_entries(state.ids(), create && !exists);
+                outline.palette_search_task = None;
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+
+    fn install_palette_entries(&mut self, hits: Vec<NodeId>, offer_create: bool) {
         let Some(p) = self.palette.as_ref() else { return };
         let q = p.query.clone();
         let mode = p.mode.clone();
@@ -219,11 +351,13 @@ impl Outline {
                             action: Action::Search(s.clone()),
                         });
                     }
-                    for id in self.search_nodes(&q, 40, &[]) {
+                    for id in hits {
                         let icon = if self.ws.tree.is_starred(id) { "star" } else { "dot" };
                         entries.push(Entry { label: node_label(self, id), detail: path_label(self, id), icon, action: Action::Node(id) });
                     }
-                    entries.extend(self.new_page_entry(&q));
+                    if offer_create {
+                        entries.extend(self.new_page_entry(&q));
+                    }
                     entries.push(Entry {
                         label: t!("palette.search_for", query = q),
                         detail: t!("palette.filter_outline").into(),
@@ -241,7 +375,7 @@ impl Outline {
                         action: Action::Node(ROOT),
                     });
                 }
-                for id in self.search_nodes(&q, 40, &[]) {
+                for id in hits {
                     entries.push(Entry {
                         label: node_label(self, id),
                         detail: path_label(self, id),
@@ -250,7 +384,7 @@ impl Outline {
                     });
                 }
             }
-            Mode::MoveTo(ids) | Mode::MirrorTo(ids) => {
+            Mode::MoveTo(_) | Mode::MirrorTo(_) => {
                 if q.trim().is_empty() || ("home".contains(&q.to_lowercase()) || t!("common.home").contains(q.trim())) {
                     entries.push(Entry {
                         label: t!("common.home").into(),
@@ -259,7 +393,7 @@ impl Outline {
                         action: Action::Node(ROOT),
                     });
                 }
-                for id in self.search_nodes(&q, 40, ids) {
+                for id in hits {
                     entries.push(Entry {
                         label: node_label(self, id),
                         detail: path_label(self, id),
@@ -267,14 +401,16 @@ impl Outline {
                         action: Action::Node(id),
                     });
                 }
-                entries.extend(self.new_page_entry(&q));
+                if offer_create {
+                    entries.extend(self.new_page_entry(&q));
+                }
             }
             Mode::LinkTo { .. } | Mode::Mirror { .. } => {
                 let exclude: Vec<NodeId> = match &mode {
                     Mode::Mirror { after } => self.ws.tree.ancestors(*after),
                     _ => Vec::new(),
                 };
-                let ids = if q.trim().is_empty() { self.ws.tree.starred().collect() } else { self.search_nodes(&q, 40, &[]) };
+                let ids = if q.trim().is_empty() { self.ws.tree.starred().collect() } else { hits };
                 for id in ids.into_iter().filter(|id| !exclude.contains(id)) {
                     entries.push(Entry {
                         label: node_label(self, id),
@@ -284,7 +420,9 @@ impl Outline {
                     });
                 }
                 if matches!(mode, Mode::LinkTo { .. }) {
-                    entries.extend(self.new_page_entry(&q));
+                    if offer_create {
+                        entries.extend(self.new_page_entry(&q));
+                    }
                 }
             }
         }
@@ -295,6 +433,7 @@ impl Outline {
     }
 
     pub fn close_palette(&mut self, cx: &mut Context<Self>) {
+        self.palette_search_task = None;
         if let Some(p) = self.palette.take() {
             self.edit = p
                 .return_to
@@ -334,10 +473,18 @@ impl Outline {
 
     pub fn palette_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(p) = self.palette.as_ref() {
+            if p.searching {
+                return true;
+            }
             let Some(entry) = p.entries.get(p.selected).cloned() else {
                 self.close_palette(cx);
                 return true;
             };
+            if matches!(entry.action, Action::Node(id) if !self.ws.tree.contains(id)) {
+                self.refresh_palette(cx);
+                cx.notify();
+                return true;
+            }
             let mode = p.mode.clone();
             self.close_palette(cx);
             self.run_palette(mode, entry.action, window, cx);
@@ -408,6 +555,7 @@ impl Outline {
             Mode::ImportTo => t!("palette.title.import_to"),
         };
         let selected = p.selected;
+        let searching = p.searching;
         let entries = p.entries.clone();
         let query = p.query.clone();
         let (font, _) = (window.text_style().font(), ());
@@ -448,6 +596,9 @@ impl Outline {
                         .child(crate::ui::text::overline(theme, title).px_3().pt_1())
                         .child(div().relative().mx_3().my_2().child(input).children(placeholder))
                         .child(div().h(px(1.)).bg(theme.divider).mb_1())
+                        .when(searching, |d| {
+                            d.child(div().px_3().py_1().text_size(px(12.)).text_color(theme.muted).child(t!("outline.searching")))
+                        })
                         .child(
                             crate::ui::scrollbar::area(
                                 "palette-bar",
@@ -472,5 +623,30 @@ impl Outline {
                 self.open_palette(Mode::LinkTo { node: id, at }, cx);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranked_picker_limits_results_and_checks_exact_names_outside_destinations() {
+        let mut tree = Tree::new();
+        let branch = tree.create_at(ROOT, 0, "branch");
+        let exact = tree.create_at(branch, 0, "**目标**");
+        let first = tree.create_at(ROOT, 1, "目标 alpha");
+        let starred = tree.create_at(ROOT, 2, "a much longer 目标");
+        let mut node = tree.node(starred).clone();
+        node.star = "a0".into();
+        tree.put(node);
+
+        let query = RankedQuery::new("目标", 1, vec![branch], vec![], true);
+        let mut hits = RankedHits::default();
+        for id in [exact, first, starred] {
+            query.visit(&mut hits, &tree, tree.node(id), usize::from(id == exact));
+        }
+        assert!(hits.exact);
+        assert_eq!(hits.ids(), [starred]);
     }
 }

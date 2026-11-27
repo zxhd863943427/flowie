@@ -235,25 +235,49 @@ impl Outline {
         Ok(out)
     }
 
-    pub(super) fn agent_search(&mut self, p: &Value) -> Result<String, String> {
+    pub(super) fn agent_search(&self, p: &Value, reply: std::sync::mpsc::Sender<Result<String, String>>, cx: &mut Context<Self>) {
+        use std::{cmp::Reverse, collections::BinaryHeap};
+
         let q = s(p, "query").unwrap_or("").to_string();
         let limit = n(p, "limit").unwrap_or(50).clamp(1, 500) as usize;
         let query = self.parse_query(&q);
         if query.is_empty() {
-            return Err("empty query".into());
+            let _ = reply.send(Err("empty query".into()));
+            return;
         }
-        let mut hits: Vec<NodeId> = self.ws.tree.nodes().filter(|n| n.mirror == ROOT && query.matches(n)).map(|n| n.id).collect();
-        hits.sort_by_key(|id| std::cmp::Reverse(self.ws.tree.node(*id).modified));
-        let total = hits.len();
-        let mut out = format!(
-            "{total} match{} for {q:?}{}\n",
-            if total == 1 { "" } else { "es" },
-            if total > limit { format!(" (showing {limit})") } else { String::new() }
-        );
-        for id in hits.into_iter().take(limit) {
-            out.push_str(&format!("- {}  — in {}\n", self.line_for(id), self.path_of(id)));
-        }
-        Ok(out)
+        self.scan_nodes(
+            1,
+            |_| true,
+            move |(total, hits): &mut (usize, BinaryHeap<Reverse<(i64, NodeId)>>), _, node, _| {
+                if node.mirror != ROOT || !query.matches(node) {
+                    return;
+                }
+                *total += 1;
+                let item = Reverse((node.modified, node.id));
+                if hits.len() < limit {
+                    hits.push(item);
+                } else if hits.peek().is_some_and(|worst| item < *worst) {
+                    *hits.peek_mut().unwrap() = item;
+                }
+            },
+            move |outline, (total, hits), _| {
+                if matches!(outline.config.agent, super::AgentMode::Off) {
+                    let _ = reply.send(Err("Agent access is turned off in Flowie → Settings → Agent.".into()));
+                    return;
+                }
+                let mut out = format!(
+                    "{total} match{} for {q:?}{}\n",
+                    if total == 1 { "" } else { "es" },
+                    if total > limit { format!(" (showing {limit})") } else { String::new() }
+                );
+                for Reverse((_, id)) in hits.into_sorted_vec() {
+                    out.push_str(&format!("- {}  — in {}\n", outline.line_for(id), outline.path_of(id)));
+                }
+                let _ = reply.send(Ok(out));
+            },
+            cx,
+        )
+        .detach();
     }
 
     pub(super) fn agent_starred(&self) -> String {

@@ -81,6 +81,22 @@ pub fn start(listener: Listener, window: WindowHandle<Outline>, cx: &mut App) {
         .ok();
     cx.spawn(async move |cx| {
         while let Some((req, reply)) = rx.next().await {
+            if req.method == "search" {
+                let search_reply = reply.clone();
+                if window
+                    .update(cx, |o, _, cx| {
+                        if matches!(o.config.agent, AgentMode::Off) {
+                            let _ = search_reply.send(Err("Agent access is turned off in Flowie → Settings → Agent.".into()));
+                        } else {
+                            o.agent_search(&req.params, search_reply, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    let _ = reply.send(Err("Flowie is shutting down".into()));
+                }
+                continue;
+            }
             let result = window
                 .update(cx, |o, window, cx| {
                     if req.method == APP_ACTIVATE || req.method == APP_OPEN {
@@ -161,7 +177,6 @@ impl Outline {
         }
         let result = match method {
             "current" => Ok(self.agent_current()),
-            "search" => self.agent_search(p),
             "read" => self.agent_read(p),
             "starred" => Ok(self.agent_starred()),
             "open" => self.agent_open(p, cx),

@@ -77,6 +77,14 @@ impl Fenwick {
         sum
     }
 
+    fn push(&mut self, value: f64) {
+        let index = self.len();
+        let end = index + 1;
+        let start = end & (end - 1);
+        self.tree.push(value + self.prefix(index) - self.prefix(start));
+        self.values.push(value);
+    }
+
     pub fn total(&self) -> f64 {
         self.prefix(self.len())
     }
@@ -249,6 +257,7 @@ pub struct Heights {
     map: Rc<RefCell<HeightMap>>,
     /// Rebuild the map at the next frame (rows changed).
     dirty: bool,
+    pub(super) changed_rows: std::collections::HashSet<usize>,
     rows: HashMap<NodeId, Cached>,
     /// The zoom root (and no-match header state) `edges` were measured for.
     zoom: Option<(NodeId, bool)>,
@@ -263,6 +272,7 @@ pub struct Heights {
 impl Heights {
     pub fn invalidate(&mut self) {
         self.dirty = true;
+        self.changed_rows.clear();
     }
 
     /// Drop cached header/footer measurements whenever the zoom root (or no-match header) changes.
@@ -355,7 +365,7 @@ impl Outline {
             return;
         }
         let column = self.config.content_width.max_px().map_or(list_w, |max| list_w.min(max));
-        let empty_hint = self.rows.is_empty() && !self.query.is_empty();
+        let empty_hint = self.search_task.is_none() && self.rows.is_empty() && !self.query.is_empty();
         let mut stale_bounds = self.heights.sync_zoom(self.zoom, empty_hint);
         if (column - self.heights.column).abs() >= 1. {
             self.heights.column = column;
@@ -374,6 +384,34 @@ impl Outline {
             }
             values.push(self.heights.edges.1.unwrap_or(40.));
             self.heights.map.borrow_mut().reset(values);
+        } else {
+            let len = self.heights.map.borrow().sums.len();
+            let footer = self.display.len() + HEAD;
+            if len > HEAD && len <= footer {
+                let old_footer = len - 1;
+                let heights: Vec<_> = (old_footer - HEAD..self.display.len()).map(|ix| self.row_height(ix, window)).collect();
+                let mut map = self.heights.map.borrow_mut();
+                let footer_height = map.sums.get(old_footer);
+                map.sums.set(old_footer, heights[0]);
+                for height in heights.into_iter().skip(1) {
+                    map.sums.push(height);
+                }
+                map.sums.push(footer_height);
+                for (index, _) in &mut map.pending {
+                    if *index == old_footer {
+                        *index = footer;
+                    }
+                }
+            }
+        }
+        let changed = std::mem::take(&mut self.heights.changed_rows);
+        for index in changed {
+            if index < self.display.len() {
+                let item = index + HEAD;
+                self.list.remeasure_items(item..item + 1);
+                let height = self.row_height(index, window);
+                self.heights.map.borrow_mut().set(item, height);
+            }
         }
         if !stale_bounds {
             self.measure_drawn_items();
@@ -487,6 +525,19 @@ impl Outline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fenwick_append_after_footer_update() {
+        let mut incremental = Fenwick::new(vec![5., 10., 40.]);
+        incremental.set(2, 25.);
+        for height in [30., 35., 40.] {
+            incremental.push(height);
+        }
+        let rebuilt = Fenwick::new(vec![5., 10., 25., 30., 35., 40.]);
+        for index in 0..=rebuilt.len() {
+            assert_eq!(incremental.prefix(index), rebuilt.prefix(index));
+        }
+    }
 
     #[test]
     fn fenwick_sums_finds_and_updates() {

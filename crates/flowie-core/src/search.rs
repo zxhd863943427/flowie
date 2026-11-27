@@ -145,6 +145,11 @@ impl Query {
             .collect()
     }
 
+    /// These filters can change membership beyond the node being edited.
+    pub fn depends_on_search_context(&self) -> bool {
+        self.terms.iter().any(|(_, term)| matches!(term, Term::New | Term::Changed(_)))
+    }
+
     pub fn matches(&self, node: &Node) -> bool {
         if self.terms.is_empty() {
             return true;

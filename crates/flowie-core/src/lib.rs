@@ -25,7 +25,7 @@ pub mod short_id;
 pub mod store;
 pub mod tree;
 
-pub use flatten::{flatten, flatten_mapped, merge_leaving, DisplayRow, Row, ViewOptions};
+pub use flatten::{flatten, flatten_mapped, merge_leaving, DisplayRow, Row, SearchStream, ViewOptions};
 pub use history::{Caret, History, Kind as HistoryKind};
 pub use io::Item;
 pub use search::Query;
