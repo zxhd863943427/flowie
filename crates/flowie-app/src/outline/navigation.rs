@@ -81,16 +81,16 @@ impl Outline {
             gpui::NavigationDirection::Back => self.forward_pages.push(current),
             gpui::NavigationDirection::Forward => self.back_pages.push(current),
         }
-        self.query = location.query;
         self.palette = None;
         self.inline = None;
         self.calendar = None;
-        self.show_page(location.zoom, cx);
+        self.show_page(location.zoom, Some(location.query), cx);
         let item_ix = location
             .top_row
             .and_then(|id| self.display_index(id))
             .map(|ix| ix + HEAD)
             .unwrap_or(location.scroll.item_ix.min(self.display.len() + HEAD));
+        self.follow_edit = 0;
         self.list.scroll_to(gpui::ListOffset { item_ix, offset_in_item: location.scroll.offset_in_item });
     }
 
@@ -100,7 +100,7 @@ impl Outline {
             self.back_pages.push(self.page_location());
             self.forward_pages.clear();
         }
-        self.show_page(id, cx);
+        self.show_page(id, None, cx);
     }
 
     /// Note where the current page is scrolled to (not while searching: that list is a different one).
@@ -133,10 +133,22 @@ impl Outline {
         Some(s.top_row)
     }
 
-    fn show_page(&mut self, id: NodeId, cx: &mut Context<Self>) {
+    fn show_page(&mut self, id: NodeId, query: Option<String>, cx: &mut Context<Self>) {
         self.popover.close();
         self.remember_scroll();
         let came_from = self.zoom;
+        self.heights.end_drag();
+        let normal_page = query.as_deref().unwrap_or(&self.query).is_empty();
+        let cached = if normal_page { self.take_cached_page(id) } else { None };
+        if id != came_from || query.as_ref().is_some_and(|q| *q != self.query) {
+            self.park_page();
+        }
+        if let Some(query) = query {
+            self.query = query;
+        }
+        self.wheel = WheelScroll::default();
+        self.title_settle = None;
+        self.follow_edit = 0;
         self.zoom = id;
         self.see_around(id);
         // Going anywhere closes What's New (and Trash) without putting the caret back.
@@ -144,7 +156,11 @@ impl Outline {
         self.block = None;
         self.ws.history.seal();
         self.anims.clear();
-        self.refresh_reset();
+        if let Some(page) = cached {
+            self.restore_cached_page(page);
+        } else {
+            self.refresh_reset();
+        }
         self.zoom_tween = Some(Tween::new(anim::ZOOM));
         self.set_meta("zoom", &id.to_string());
         let top = self.restore_scroll();
@@ -158,7 +174,14 @@ impl Outline {
             Some(t) => {
                 let len = self.ws.tree.node(t).text.len();
                 self.edit = Some(Edit::new(Target::Text(t), len));
-                self.reveal(t);
+                if top != Some(t) {
+                    if self.list.viewport_bounds().size.height > Pixels::ZERO {
+                        self.reveal(t);
+                    } else {
+                        // A newly created list has no viewport until its first layout.
+                        self.follow_edit = 1;
+                    }
+                }
             }
             None if id != ROOT => {
                 let len = self.ws.tree.node(id).text.len();

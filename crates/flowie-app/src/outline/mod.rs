@@ -5,6 +5,7 @@ mod clipboard;
 mod display;
 mod documents;
 mod editing;
+mod height_cache;
 mod heights;
 mod history;
 mod journal;
@@ -18,7 +19,7 @@ use std::ops::Range;
 
 use flowie_core::{DisplayRow, NodeId, Row, ROOT};
 use flowie_doc::Workspace;
-use gpui::{actions, px, Bounds, Context, FocusHandle, ListAlignment, ListState, Pixels, TextLayout, Window};
+use gpui::{actions, Bounds, Context, FocusHandle, ListState, Pixels, TextLayout, Window};
 
 use crate::ui::{
     anim::{Anims, Tween},
@@ -263,6 +264,7 @@ pub struct Outline {
     /// change, so per-row lookups during render are O(1).
     row_pos: std::collections::HashMap<NodeId, usize>,
     display_pos: std::collections::HashMap<NodeId, usize>,
+    page_cache: display::PageCache,
     /// The one floating popover (references, hidden path levels).
     pub popover: crate::overlays::popover::PopoverState,
     /// Text removed by ⌃K, put back by ⌃Y (macOS keeps this apart from the clipboard).
@@ -337,7 +339,7 @@ impl Outline {
             query: String::new(),
             rows: Vec::new(),
             display: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(600.)),
+            list: display::outline_list(),
             wheel: WheelScroll::default(),
             edit: None,
             block: None,
@@ -364,6 +366,7 @@ impl Outline {
             toast: None,
             row_pos: Default::default(),
             display_pos: Default::default(),
+            page_cache: Default::default(),
             popover: Default::default(),
             menu: None,
             app_menu: None,
@@ -372,7 +375,7 @@ impl Outline {
             package_import: None,
             image_preview: None,
             follow_edit: 0,
-            heights: Default::default(),
+            heights: heights::Heights::new(db_path_for_config.as_deref()),
             whats_new_pending: None,
             save_error: None,
             load_error: None,
@@ -390,6 +393,10 @@ impl Outline {
             labels: Default::default(),
             config,
         };
+        if this.db_path.is_some() {
+            this.ws.tree.track_layout_changes();
+            cx.observe_self(|outline, cx| outline.schedule_layout_cache(cx)).detach();
+        }
         if this.device_id.is_empty() {
             this.device_id = crate::settings::Author::new_id();
             this.set_meta("device", &this.device_id.clone());

@@ -410,6 +410,7 @@ impl Render for Outline {
 
         let entity = cx.entity();
         let body: AnyElement = if let Some(page) = self.render_whats_new(window, cx).or_else(|| self.render_trash(cx)) {
+            self.heights.end_drag();
             page
         } else {
             // A popover sits at fixed window coordinates: scrolling the page
@@ -473,10 +474,11 @@ impl Render for Outline {
                             .size_full(),
                         ),
                 )
-                .child(crate::ui::scrollbar::scrollbar("outline-bar", self.heights.scroll_model(&self.list), self.theme))
+                .child(crate::ui::scrollbar::scrollbar(self.heights.scrollbar_id(), self.heights.scroll_model(&self.list), self.theme))
                 .child(self.render_top_fade())
                 .into_any_element()
         };
+        self.schedule_layout_cache(cx);
         let app_menu_bar = self.render_app_menu_bar(window, cx);
         let palette = self.render_palette(window, cx);
         let package_export = self.render_package_export(window, cx);

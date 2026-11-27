@@ -44,6 +44,8 @@ pub struct Tree {
     journal: Vec<Change>,
     /// Node ids changed since the last `take_dirty` (persistence).
     dirty: HashSet<NodeId>,
+    /// Optional change tracking for a consumer of the node layout data.
+    layout_changes: Option<HashSet<NodeId>>,
     /// Bumped on every mutation; lets views cache derived data.
     revision: u64,
     /// Virtual row id -> real node id (rows inside mirrors).
@@ -68,6 +70,39 @@ struct Index {
     mirrors: HashMap<NodeId, BTreeSet<NodeId>>,
     /// Starred nodes in starred-list order: (star key, id).
     stars: BTreeSet<(String, NodeId)>,
+}
+
+impl Index {
+    /// Add (`add`) or remove a node's entries in the reverse indexes.
+    fn update_reverse(&mut self, node: &Node, add: bool) {
+        if node.id == ROOT {
+            return;
+        }
+        if !node.star.is_empty() {
+            let key = (node.star.clone(), node.id);
+            if add {
+                self.stars.insert(key);
+            } else {
+                self.stars.remove(&key);
+            }
+        }
+        let edit = |map: &mut HashMap<NodeId, BTreeSet<NodeId>>, key: NodeId| {
+            if add {
+                map.entry(key).or_default().insert(node.id);
+            } else if let Some(set) = map.get_mut(&key) {
+                set.remove(&node.id);
+                if set.is_empty() {
+                    map.remove(&key);
+                }
+            }
+        };
+        for target in link_targets(node) {
+            edit(&mut self.links, target);
+        }
+        if node.mirror != ROOT {
+            edit(&mut self.mirrors, node.mirror);
+        }
+    }
 }
 
 /// Internal link targets (`flowie:ID`) in a node's text and note.
@@ -107,6 +142,8 @@ impl Tree {
                 n.parent = ROOT;
             }
         }
+        tree.nodes.reserve(all.len());
+        tree.index.children.reserve(all.len());
         for n in all {
             tree.index.children.entry(n.id).or_default();
             tree.index.children.entry(n.parent).or_default().push(n.id);
@@ -119,43 +156,11 @@ impl Tree {
         tree.repair_ranks();
         tree.derive_reach();
         tree.break_cycles();
-        let all: Vec<Node> = tree.nodes.values().cloned().collect();
-        for n in &all {
-            tree.index(n, true);
+        for node in tree.nodes.values() {
+            tree.index.update_reverse(node, true);
         }
         tree.derive_reach();
         tree
-    }
-
-    /// Add (`add`) or remove a node's entries in the reverse indexes.
-    fn index(&mut self, node: &Node, add: bool) {
-        if node.id == ROOT {
-            return;
-        }
-        if !node.star.is_empty() {
-            let key = (node.star.clone(), node.id);
-            if add {
-                self.index.stars.insert(key);
-            } else {
-                self.index.stars.remove(&key);
-            }
-        }
-        let edit = |map: &mut HashMap<NodeId, BTreeSet<NodeId>>, key: NodeId| {
-            if add {
-                map.entry(key).or_default().insert(node.id);
-            } else if let Some(set) = map.get_mut(&key) {
-                set.remove(&node.id);
-                if set.is_empty() {
-                    map.remove(&key);
-                }
-            }
-        };
-        for target in link_targets(node) {
-            edit(&mut self.index.links, target);
-        }
-        if node.mirror != ROOT {
-            edit(&mut self.index.mirrors, node.mirror);
-        }
     }
 
     /// Re-index after `before` became `after` (skips the parse when the
@@ -173,10 +178,10 @@ impl Tree {
             }
         }
         if let Some(b) = before {
-            self.index(b, false);
+            self.index.update_reverse(b, false);
         }
         if let Some(a) = after {
-            self.index(a, true);
+            self.index.update_reverse(a, true);
         }
     }
 
@@ -332,6 +337,18 @@ impl Tree {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub fn track_layout_changes(&mut self) {
+        self.layout_changes.get_or_insert_with(HashSet::new);
+    }
+
+    pub fn has_layout_changes(&self) -> bool {
+        self.layout_changes.as_ref().is_some_and(|ids| !ids.is_empty())
+    }
+
+    pub fn take_layout_changes(&mut self) -> HashSet<NodeId> {
+        self.layout_changes.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// The real node behind a (possibly virtual) id.
@@ -618,6 +635,7 @@ impl Tree {
         self.index.children.entry(node.id).or_default();
         self.sync_index(before.as_ref(), Some(&node));
         let (id, new, parent) = (node.id, before.is_none(), node.parent);
+        self.record_layout_change(id, before.as_ref(), Some(&node));
         let old_parent = before.as_ref().map(|b| b.parent).filter(|p| *p != parent);
         self.journal.push(Change { id, before, after: Some(node.clone()) });
         self.dirty.insert(id);
@@ -654,6 +672,7 @@ impl Tree {
     /// Remove a record and save that, without journaling it.
     fn remove_record(&mut self, id: NodeId) -> Option<Node> {
         let before = self.nodes.remove(&id)?;
+        self.record_layout_change(id, Some(&before), None);
         if let Some(list) = self.index.children.get_mut(&before.parent) {
             list.retain(|c| *c != id);
         }
@@ -686,6 +705,7 @@ impl Tree {
             (state, _) => state,
         };
         self.sync_index(old.as_ref(), state.as_ref());
+        self.record_layout_change(id, old.as_ref(), state.as_ref());
         if let Some(old) = old {
             if let Some(list) = self.index.children.get_mut(&old.parent) {
                 list.retain(|c| *c != id);
@@ -703,6 +723,15 @@ impl Tree {
         }
         self.dirty.insert(id);
         self.revision += 1;
+    }
+
+    fn record_layout_change(&mut self, id: NodeId, before: Option<&Node>, after: Option<&Node>) {
+        let Some(changes) = &mut self.layout_changes else { return };
+        let unchanged =
+            before.zip(after).is_some_and(|(a, b)| a.text == b.text && a.note == b.note && a.kind == b.kind && a.image == b.image);
+        if !unchanged {
+            changes.insert(id);
+        }
     }
 
     pub fn take_journal(&mut self) -> Vec<Change> {
@@ -809,6 +838,22 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_tracking_covers_edits_deletions_and_reverts() {
+        let mut tree = Tree::new();
+        let id = tree.create_at(ROOT, 0, "old");
+        tree.track_layout_changes();
+        tree.set_collapsed(id, true);
+        assert!(!tree.has_layout_changes());
+        tree.set_text(id, "new");
+        assert_eq!(tree.take_layout_changes(), HashSet::from([id]));
+        let edit = tree.take_journal().pop().unwrap();
+        tree.revert(&[edit]);
+        assert_eq!(tree.take_layout_changes(), HashSet::from([id]));
+        tree.remove(id);
+        assert_eq!(tree.take_layout_changes(), HashSet::from([id]));
+    }
 
     /// The incrementally kept index must equal a fresh derivation from the records.
     fn assert_derived(t: &Tree) {

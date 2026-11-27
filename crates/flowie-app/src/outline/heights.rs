@@ -17,14 +17,20 @@
 //! item and offset this map gives, so where the thumb points is where it lands. While a
 //! drag is on, new measurements wait, so the map holds still under the pointer.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{hash_map::DefaultHasher, HashMap};
-use std::hash::{Hash, Hasher};
+use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use flowie_core::{markup, BlockKind, NodeId, Tree, ROOT};
-use gpui::{px, ListOffset, ListState, Pixels, Window};
+use gpui::{px, Context, Font, FontId, ListOffset, ListState, Pixels, Window};
+use sha2::{Digest, Sha256};
 
+use super::height_cache::{
+    body_font, fingerprint, glyph_advance, wrapped_lines, DiskLayoutCache, Glyphs, HeightLayout, LayoutInput, LayoutWriter, PreparedRow,
+    BATCH,
+};
 use super::{row_metrics, Outline, HEAD, INDENT, PAD_X};
 use crate::ui::anim::Channel;
 
@@ -197,13 +203,13 @@ pub fn wrap_lines(text: &str, width: f32, mut advance: impl FnMut(char) -> f32) 
 }
 
 /// Characters a line may break before or after (CJK ideographs, kana, hangul, fullwidth forms).
-fn is_cjk(ch: char) -> bool {
+pub(super) fn is_cjk(ch: char) -> bool {
     matches!(ch as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x2FFFF)
 }
 
 /// Minimum text column width assumed under extreme nesting or very narrow windows so
 /// prediction keeps wrapping tightly instead of collapsing to one line.
-const MIN_TEXT_WIDTH: f32 = 16.;
+pub(super) const MIN_TEXT_WIDTH: f32 = 16.;
 
 /// Available text column width for a row at `depth` and `kind` inside `column`.
 fn row_text_width(column: f32, depth: u16, kind: BlockKind) -> f32 {
@@ -219,20 +225,20 @@ fn row_text_width(column: f32, depth: u16, kind: BlockKind) -> f32 {
 /// What a row's height depends on; a change to any of it invalidates the cached height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RowKey {
-    content: u64,
+    fingerprint: [u8; 16],
     image_box: Option<(u32, u32)>,
-    kind: BlockKind,
     depth: u16,
     column: u32,
 }
 
 impl RowKey {
     fn new(text: &str, note: &str, image: &str, image_box: Option<(f32, f32)>, kind: BlockKind, depth: u16, column: f32) -> Self {
-        let mut h = DefaultHasher::new();
-        text.hash(&mut h);
-        note.hash(&mut h);
-        image.hash(&mut h);
-        Self { content: h.finish(), image_box: image_box.map(|(w, h)| (w.to_bits(), h.to_bits())), kind, depth, column: column.to_bits() }
+        Self {
+            fingerprint: fingerprint(text, note, image, kind),
+            image_box: image_box.map(|(w, h)| (w.to_bits(), h.to_bits())),
+            depth,
+            column: column.to_bits(),
+        }
     }
 }
 
@@ -243,28 +249,22 @@ struct Cached {
     measured: Option<f64>,
 }
 
-/// The outline's height map and what it's built from.
+/// The height map and measurements that belong to one page.
 #[derive(Default)]
-pub struct Heights {
+pub(super) struct PageHeights {
     map: Rc<RefCell<HeightMap>>,
     /// Rebuild the map at the next frame (rows changed).
     dirty: bool,
-    rows: HashMap<NodeId, Cached>,
     /// The zoom root (and no-match header state) `edges` were measured for.
     zoom: Option<(NodeId, bool)>,
     /// Measured header and footer heights for `zoom`.
     edges: (Option<f64>, Option<f64>),
-    /// Glyph advances by (character, size, bold, monospace).
-    glyphs: HashMap<(char, u32, bool, bool), f32>,
-    /// The text column's width the cached heights are for.
-    column: f32,
+    layout: Option<HeightLayout>,
+    /// Tree revision and number of known image sizes at the last rebuild.
+    built_from: (u64, usize),
 }
 
-impl Heights {
-    pub fn invalidate(&mut self) {
-        self.dirty = true;
-    }
-
+impl PageHeights {
     /// Drop cached header/footer measurements whenever the zoom root (or no-match header) changes.
     fn sync_zoom(&mut self, zoom: NodeId, empty_hint: bool) -> bool {
         if self.zoom == Some((zoom, empty_hint)) {
@@ -280,6 +280,87 @@ impl Heights {
     fn header_height(&self, zoom: NodeId, empty_hint: bool) -> f64 {
         let measured = if self.zoom == Some((zoom, empty_hint)) { self.edges.0 } else { None };
         measured.unwrap_or(if zoom == ROOT && !empty_hint { 0. } else { 64. })
+    }
+}
+
+struct PredictionFonts {
+    base: Font,
+    scale: u32,
+    ids: [FontId; 3],
+    signature: [u8; 16],
+}
+
+impl PredictionFonts {
+    fn new(base: Font, scale: u32, window: &Window) -> Self {
+        let system = window.text_system();
+        let mono = crate::app::platform::MONO_FONT;
+        let ids = [
+            system.resolve_font(&base),
+            system.resolve_font(&Font { weight: gpui::FontWeight::BOLD, ..base.clone() }),
+            system.resolve_font(&Font { family: mono.into(), ..base.clone() }),
+        ];
+        // Font IDs are process-local. Hash representative metrics to guard predictions
+        // against changes to the system fonts or display scale between launches.
+        let mut h = Sha256::new();
+        h.update(std::env::consts::OS.as_bytes());
+        h.update(format!("{base:?}").as_bytes());
+        h.update(mono.as_bytes());
+        h.update(scale.to_le_bytes());
+        for id in ids {
+            h.update(system.units_per_em(id).to_le_bytes());
+            for ch in " iW0@é中あ한".chars() {
+                let advance = system.advance(id, px(16.), ch).map_or(u32::MAX, |a| f32::from(a.width).to_bits());
+                h.update(advance.to_le_bytes());
+            }
+        }
+        Self { base, scale, ids, signature: h.finalize()[..16].try_into().unwrap() }
+    }
+}
+
+/// The active height map and the predictions shared across pages.
+#[derive(Default)]
+pub struct Heights {
+    pub(super) page: PageHeights,
+    rows: HashMap<NodeId, Cached>,
+    disk: Option<DiskLayoutCache>,
+    layout: Option<HeightLayout>,
+    fonts: Option<PredictionFonts>,
+    /// Glyph advances by (character, size, font).
+    glyphs: Glyphs,
+    scrollbar_generation: usize,
+}
+
+impl Heights {
+    pub(super) fn new(db: Option<&Path>) -> Self {
+        Self { disk: db.map(DiskLayoutCache::beside), ..Self::default() }
+    }
+
+    pub(super) fn layout(&self) -> Option<HeightLayout> {
+        self.layout
+    }
+
+    pub(super) fn can_park(&self, zoom: NodeId, layout: HeightLayout, revision: u64, blobs: usize) -> bool {
+        !self.page.dirty
+            && self.page.zoom == Some((zoom, false))
+            && self.page.layout == Some(layout)
+            && self.page.built_from == (revision, blobs)
+    }
+
+    pub(super) fn end_drag(&mut self) {
+        let mut map = self.page.map.borrow_mut();
+        if map.frozen {
+            map.freeze(false);
+            self.scrollbar_generation = self.scrollbar_generation.wrapping_add(1);
+        }
+    }
+
+    pub(super) fn scrollbar_id(&self) -> (&'static str, usize) {
+        ("outline-bar", self.scrollbar_generation)
+    }
+
+    pub fn invalidate(&mut self) {
+        self.end_drag();
+        self.page.dirty = true;
     }
 
     /// Drop cached entries for deleted nodes (and stale virtual rows) when the cache outgrows the tree.
@@ -297,10 +378,10 @@ impl Heights {
 
     /// Current scroll offset in pixels from this height map, when it is up to date for `zoom`.
     pub(super) fn scroll_top(&self, list: &ListState, zoom: NodeId) -> Option<f32> {
-        if self.dirty || self.zoom.is_none_or(|(z, _)| z != zoom) {
+        if self.page.dirty || self.page.zoom.is_none_or(|(z, _)| z != zoom) {
             return None;
         }
-        let map = self.map.borrow();
+        let map = self.page.map.borrow();
         if map.sums.len() == 0 {
             return None;
         }
@@ -310,7 +391,7 @@ impl Heights {
 
     /// What the scrollbar shows and moves: the list, placed by this map.
     pub fn scroll_model(&self, list: &ListState) -> Rc<dyn crate::ui::scrollbar::ScrollModel> {
-        Rc::new(MappedScroll { list: list.clone(), map: self.map.clone() })
+        Rc::new(MappedScroll { list: list.clone(), map: self.page.map.clone() })
     }
 }
 
@@ -347,50 +428,211 @@ impl crate::ui::scrollbar::ScrollModel for MappedScroll {
 }
 
 impl Outline {
+    pub(super) fn height_column(&self, list_width: f32) -> f32 {
+        self.config.content_width.max_px().map_or(list_width, |max| list_width.min(max)).round().max(1.)
+    }
+
     /// Bring the height map up to date: rebuild it if the rows or the column changed, then
     /// take the heights of the items drawn in the last frame. Call before drawing the list.
     pub(super) fn update_heights(&mut self, window: &Window) {
         let list_w = f32::from(self.list.viewport_bounds().size.width);
         if list_w <= 0. {
+            // The list finds its width during prepaint. Get another frame even
+            // when no animation or input follows the first layout.
+            if window.viewport_size().width > Pixels::ZERO {
+                window.request_animation_frame();
+            }
             return;
         }
-        let column = self.config.content_width.max_px().map_or(list_w, |max| list_w.min(max));
-        let empty_hint = self.rows.is_empty() && !self.query.is_empty();
-        let mut stale_bounds = self.heights.sync_zoom(self.zoom, empty_hint);
-        if (column - self.heights.column).abs() >= 1. {
-            self.heights.column = column;
+        let column = self.height_column(list_w);
+        let base_font = window.text_style().font();
+        let scale = window.scale_factor().to_bits();
+        if self.heights.fonts.as_ref().is_none_or(|fonts| fonts.base != base_font || fonts.scale != scale) {
+            self.heights.fonts = Some(PredictionFonts::new(base_font, scale, window));
+            self.heights.glyphs.clear();
+        }
+        let layout = HeightLayout { column: column.to_bits(), font: self.heights.fonts.as_ref().unwrap().signature };
+        if self.heights.layout != Some(layout) {
+            self.heights.layout = Some(layout);
             self.heights.rows.clear();
-            self.heights.edges = (None, None);
-            self.heights.dirty = true;
+        }
+        let empty_hint = self.rows.is_empty() && !self.query.is_empty();
+        let mut stale_bounds = self.heights.page.sync_zoom(self.zoom, empty_hint);
+        if self.heights.page.layout != Some(layout) {
+            self.heights.invalidate();
+            self.heights.page.layout = Some(layout);
+            self.heights.page.edges = (None, None);
             stale_bounds = true;
         }
-        if self.heights.dirty {
-            self.heights.dirty = false;
-            self.heights.prune(&self.ws.tree, &self.display_pos);
-            let mut values = Vec::with_capacity(self.display.len() + HEAD + 1);
-            values.push(self.heights.header_height(self.zoom, empty_hint));
-            for ix in 0..self.display.len() {
-                values.push(self.row_height(ix, window));
-            }
-            values.push(self.heights.edges.1.unwrap_or(40.));
-            self.heights.map.borrow_mut().reset(values);
+        if self.heights.page.dirty {
+            self.rebuild_heights(layout, empty_hint, window);
         }
         if !stale_bounds {
             self.measure_drawn_items();
+        } else {
+            window.request_animation_frame();
         }
+    }
+
+    fn rebuild_heights(&mut self, layout: HeightLayout, empty_hint: bool, window: &Window) {
+        self.heights.prune(&self.ws.tree, &self.display_pos);
+        if let Some(disk) = &mut self.heights.disk {
+            disk.connect_reader();
+        }
+        let mut values = Vec::with_capacity(self.display.len() + HEAD + 1);
+        values.push(self.heights.page.header_height(self.zoom, empty_hint));
+        let mut missing = Vec::new();
+        for d in &self.display {
+            let pos = values.len();
+            values.push(0.);
+            if d.leaving {
+                continue;
+            }
+            let id = d.row.id;
+            let Some((key, image_box)) = self.row_key(id, d.row.depth) else { continue };
+            if let Some(cached) = self.heights.rows.get(&id).filter(|c| c.key == key) {
+                values[pos] = cached.measured.unwrap_or(cached.predicted);
+            } else {
+                missing.push((self.ws.tree.source(id), id, pos, key, image_box));
+            }
+        }
+
+        // The reader lends SQLite's blobs during the scan. Prediction only
+        // needs the tree and fonts, so the connection can be borrowed separately.
+        let disk = self.heights.disk.take();
+        if let Some((disk, total)) = disk.as_ref().and_then(|disk| Some((disk, disk.rows_ready(layout.font)?))) {
+            missing.sort_unstable_by_key(|row| row.0);
+            let ids = missing.iter().map(|row| row.0).collect::<Vec<_>>();
+            let mut next = missing.iter().peekable();
+            let _ = disk.visit_sorted(&ids, layout.font, total, |source, entry| {
+                while let Some(&&(target, id, pos, key, image_box)) = next.peek() {
+                    if target > source {
+                        break;
+                    }
+                    if target == source && entry.key == key.fingerprint {
+                        values[pos] = self.predict_row_height(id, key.depth, image_box, Some(&entry), window);
+                    }
+                    next.next();
+                }
+            });
+        }
+        self.heights.disk = disk;
+
+        for (_, id, pos, key, image_box) in missing {
+            let predicted = if values[pos] > 0. { values[pos] } else { self.predict_row_height(id, key.depth, image_box, None, window) };
+            self.heights.rows.insert(id, Cached { key, predicted, measured: None });
+            values[pos] = predicted;
+        }
+        values.push(self.heights.page.edges.1.unwrap_or(40.));
+
+        let page = &mut self.heights.page;
+        page.map.borrow_mut().reset(values);
+        page.built_from = (self.ws.tree.revision(), self.ws.blobs.len());
+        page.dirty = false;
+    }
+
+    /// Populate the cache in the background in bounded batches. Collect identities
+    /// after the first frame, then borrow each batch from the current document.
+    pub(super) fn schedule_layout_cache(&mut self, cx: &Context<Self>) {
+        let (Some(disk), Some(fonts)) = (&mut self.heights.disk, &self.heights.fonts) else { return };
+        let signature = fonts.signature;
+        let full = disk.font != Some(signature);
+        if disk.job.is_some() || (!full && !self.ws.tree.has_layout_changes()) {
+            return;
+        }
+        disk.font = Some(signature);
+        let path = disk.path.clone();
+        let font_ids = fonts.ids;
+        let system = cx.text_system().clone();
+        let executor = cx.background_executor().clone();
+        disk.job = Some(cx.spawn(async move |this, cx| {
+            executor.timer(std::time::Duration::from_millis(80)).await;
+            let Ok(nodes) = this.update(cx, |outline, _| {
+                if full {
+                    outline.ws.tree.records().filter(|node| node.id != ROOT).map(|node| node.id).collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                }
+            }) else {
+                return;
+            };
+
+            let total = nodes.len();
+            let writer = executor
+                .spawn(async move {
+                    let mut nodes = nodes;
+                    nodes.sort_unstable();
+                    let mut writer = LayoutWriter::open(&path, signature)?;
+                    if full {
+                        writer.prune(&nodes)?;
+                    }
+                    Ok::<_, rusqlite::Error>((writer, nodes.into_iter()))
+                })
+                .await;
+            let result = match writer {
+                Ok((mut writer, mut remaining)) => {
+                    let mut changed = std::collections::hash_set::IntoIter::default();
+                    loop {
+                        let rows = this.update(cx, |outline, _| {
+                            if outline.heights.fonts.as_ref().is_none_or(|f| f.signature != signature) {
+                                return Vec::new();
+                            }
+                            let tree = &mut outline.ws.tree;
+                            if remaining.len() == 0 && changed.len() == 0 {
+                                changed = tree.take_layout_changes().into_iter();
+                            }
+                            remaining
+                                .by_ref()
+                                .chain(changed.by_ref())
+                                .take(BATCH)
+                                .map(|id| (id, tree.record(id).map(LayoutInput::from)))
+                                .collect::<Vec<_>>()
+                        });
+                        let Ok(rows) = rows else { return };
+                        if rows.is_empty() {
+                            break if full { executor.spawn(async move { writer.mark_complete(total) }).await } else { Ok(()) };
+                        }
+                        let system = system.clone();
+                        let (next, result) = executor
+                            .spawn(async move {
+                                let result = writer.write(rows, font_ids, &system);
+                                (writer, result)
+                            })
+                            .await;
+                        writer = next;
+                        if let Err(error) = result {
+                            break Err(error);
+                        }
+                    }
+                }
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |outline, cx| {
+                if let Some(disk) = &mut outline.heights.disk {
+                    disk.job = None;
+                }
+                if result.is_ok() {
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// Record the heights the list drew its items at, from the top of the viewport down.
     fn measure_drawn_items(&mut self) {
         let count = self.display.len() + HEAD + 1;
         let mut ix = self.list.logical_scroll_top().item_ix;
+        let bottom = self.list.viewport_bounds().bottom();
         while ix < count {
             let Some(bounds) = self.list.bounds_for_item(ix) else { break };
+            if bounds.top() >= bottom {
+                break;
+            }
             let h = f64::from(f32::from(bounds.size.height));
             if ix == 0 {
-                self.heights.edges.0 = Some(h);
+                self.heights.page.edges.0 = Some(h);
             } else if ix == count - 1 {
-                self.heights.edges.1 = Some(h);
+                self.heights.page.edges.1 = Some(h);
             } else {
                 let d = self.display[ix - HEAD];
                 // A row growing in or shrinking out isn't at its height yet.
@@ -400,18 +642,16 @@ impl Outline {
                     continue;
                 }
                 if let Some(cached) = self.heights.rows.get(&d.row.id) {
-                    if cached.measured.is_none_or(|prev| (prev - h).abs() >= 0.5) {
-                        let key = self.row_key(d.row.id, d.row.depth).map(|(k, _)| k);
-                        if let Some(cached) = self.heights.rows.get_mut(&d.row.id) {
-                            if let Some(key) = key {
-                                cached.key = key;
-                            }
-                            cached.measured = Some(h);
-                        }
+                    // A measurement after an edit can update the scroll map.
+                    // The prediction keeps the key of the content that produced it.
+                    if cached.measured.is_none_or(|prev| (prev - h).abs() >= 0.5)
+                        && self.row_key(d.row.id, d.row.depth).is_some_and(|(key, _)| key == cached.key)
+                    {
+                        self.heights.rows.get_mut(&d.row.id).unwrap().measured = Some(h);
                     }
                 }
             }
-            self.heights.map.borrow_mut().set(ix, h);
+            self.heights.page.map.borrow_mut().set(ix, h);
             ix += 1;
         }
     }
@@ -421,66 +661,50 @@ impl Outline {
         let node = tree.get(id)?;
         let src = tree.node(tree.source(id));
         let image_box = self.row_image(id).map(|(_, info)| Self::image_box(info));
-        let key = RowKey::new(&src.text, &src.note, &src.image, image_box, node.kind, depth, self.heights.column);
+        let column = f32::from_bits(self.heights.page.layout?.column);
+        let key = RowKey::new(&src.text, &src.note, &src.image, image_box, node.kind, depth, column);
         Some((key, image_box))
     }
 
-    /// The height of display row `ix`: measured if it was drawn as it is now, else predicted.
-    fn row_height(&mut self, ix: usize, window: &Window) -> f64 {
-        let d = self.display[ix];
-        if d.leaving {
-            return 0.;
-        }
-        let Some((key, image_box)) = self.row_key(d.row.id, d.row.depth) else { return 0. };
-        if let Some(cached) = self.heights.rows.get(&d.row.id).filter(|c| c.key == key) {
-            return cached.measured.unwrap_or(cached.predicted);
-        }
-        let predicted = self.predict_row_height(d.row.id, d.row.depth, image_box, window);
-        self.heights.rows.insert(d.row.id, Cached { key, predicted, measured: None });
-        predicted
-    }
-
-    /// A row's height worked out from its text, without drawing it (see `rows::render_row`
-    /// for the geometry this follows).
-    fn predict_row_height(&mut self, id: NodeId, depth: u16, image_box: Option<(f32, f32)>, window: &Window) -> f64 {
+    /// Work out a row's height from its prepared text or the current document.
+    fn predict_row_height(
+        &mut self,
+        id: NodeId,
+        depth: u16,
+        image_box: Option<(f32, f32)>,
+        prepared: Option<&PreparedRow<'_>>,
+        window: &Window,
+    ) -> f64 {
         let tree = &self.ws.tree;
         let kind = tree.node(id).kind;
         let src = tree.node(tree.source(id));
         let (font_size, line_h, top_pad) = row_metrics(kind);
         let code = kind == BlockKind::Code;
-        let width = row_text_width(self.heights.column, depth, kind);
-        let text = if code { src.text.clone() } else { markup::plain_text(&src.text) };
-        let note = (!src.note.is_empty()).then(|| markup::plain_text(&src.note));
+        let column = f32::from_bits(self.heights.page.layout.unwrap().column);
+        let width = row_text_width(column, depth, kind);
         let image = image_box.map_or(0., |(_, h)| h + 6.);
-        let bold = matches!(kind, BlockKind::H1 | BlockKind::H2 | BlockKind::H3);
-        let lines = self.count_lines(&text, width, font_size, bold, code, window);
+        let fonts = self.heights.fonts.as_ref().unwrap().ids;
+        let system = window.text_system();
+        let glyphs = &mut self.heights.glyphs;
+        let font = body_font(kind, fonts);
+        let mut advance = |ch| glyph_advance(glyphs, system, font, font_size, ch);
+        let plain = || if code { Cow::Borrowed(src.text.as_str()) } else { Cow::Owned(markup::plain_text(&src.text)) };
+        let lines = prepared
+            .and_then(|entry| wrapped_lines(entry.body, width, plain, &mut advance))
+            .unwrap_or_else(|| wrap_lines(&plain(), width, advance));
         let mut h = top_pad + 3. + lines as f32 * line_h + image;
         if code {
             h += 8.;
         }
-        if let Some(note) = note {
-            h += self.count_lines(&note, width, 13., false, false, window) as f32 * 20.;
+        if !src.note.is_empty() {
+            let mut advance = |ch| glyph_advance(glyphs, system, fonts[0], 13., ch);
+            let plain = || Cow::Owned(markup::plain_text(&src.note));
+            let lines = prepared
+                .and_then(|entry| wrapped_lines(entry.note, width, plain, &mut advance))
+                .unwrap_or_else(|| wrap_lines(&plain(), width, advance));
+            h += lines as f32 * 20.;
         }
         f64::from(h)
-    }
-
-    fn count_lines(&mut self, text: &str, width: f32, size: f32, bold: bool, mono: bool, window: &Window) -> usize {
-        let mut font = window.text_style().font();
-        if bold {
-            font.weight = gpui::FontWeight::BOLD;
-        }
-        if mono {
-            font.family = crate::app::platform::MONO_FONT.into();
-        }
-        let system = window.text_system();
-        let font_id = system.resolve_font(&font);
-        let glyphs = &mut self.heights.glyphs;
-        let size_key = (size * 4.).round() as u32;
-        wrap_lines(text, width, |ch| {
-            *glyphs
-                .entry((ch, size_key, bold, mono))
-                .or_insert_with(|| system.advance(font_id, px(size), ch).map_or(size * 0.5, |advance| f32::from(advance.width)))
-        })
     }
 }
 
@@ -537,6 +761,23 @@ mod tests {
     }
 
     #[test]
+    fn ending_a_drag_releases_the_parked_map_and_resets_the_scrollbar() {
+        let mut heights = Heights::default();
+        let scrollbar = heights.scrollbar_id();
+        {
+            let mut map = heights.page.map.borrow_mut();
+            map.reset(vec![10., 10.]);
+            map.freeze(true);
+            map.set(1, 50.);
+        }
+        heights.end_drag();
+        let parked = std::mem::take(&mut heights.page);
+        assert_eq!(parked.map.borrow().sums.total(), 60.);
+        assert!(!parked.map.borrow().frozen);
+        assert_ne!(heights.scrollbar_id(), scrollbar);
+    }
+
+    #[test]
     fn row_key_invalidates_on_same_length_text_newline_note_and_image_changes() {
         let base = RowKey::new("iiii", "aaaa", "", None, BlockKind::Bullet, 0, 600.);
         assert_eq!(base, RowKey::new("iiii", "aaaa", "", None, BlockKind::Bullet, 0, 600.));
@@ -559,7 +800,7 @@ mod tests {
 
     #[test]
     fn zoom_change_invalidates_cached_header_height() {
-        let mut h = Heights::default();
+        let mut h = PageHeights::default();
         let page_a = NodeId::random();
         let page_b = NodeId::random();
 
