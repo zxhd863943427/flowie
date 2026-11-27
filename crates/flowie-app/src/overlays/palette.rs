@@ -253,7 +253,7 @@ impl Outline {
                 if done.unwrap_or(true) {
                     break;
                 }
-                cx.background_executor().timer(Duration::from_millis(1)).await;
+                crate::ui::yield_to_ui().await;
             }
             this.update(cx, |outline, cx| {
                 if valid(outline) {

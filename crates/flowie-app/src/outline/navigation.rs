@@ -319,7 +319,7 @@ impl Outline {
                 if done.unwrap_or(true) {
                     break;
                 }
-                cx.background_executor().timer(Duration::from_millis(1)).await;
+                crate::ui::yield_to_ui().await;
             }
         }));
     }
@@ -374,7 +374,7 @@ impl Outline {
             let mut checked = 0;
             let mut hits = Vec::new();
             loop {
-                cx.background_executor().timer(Duration::from_millis(1)).await;
+                crate::ui::yield_to_ui().await;
                 let done = this.update(cx, |outline, cx| {
                     if outline.ws.tree.revision() != revision || outline.search_task.is_some() || outline.editing_node() != start_node {
                         outline.match_jump_task = None;

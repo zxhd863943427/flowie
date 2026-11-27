@@ -21,3 +21,20 @@ pub mod text;
 pub(crate) mod anim;
 pub(crate) mod icons;
 pub(crate) mod theme;
+
+/// Requeue the current foreground task after a bounded chunk of work.
+pub(crate) async fn yield_to_ui() {
+    use std::task::Poll;
+
+    let mut yielded = false;
+    std::future::poll_fn(|cx| {
+        if yielded {
+            Poll::Ready(())
+        } else {
+            yielded = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    })
+    .await;
+}
