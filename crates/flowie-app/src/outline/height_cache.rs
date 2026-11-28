@@ -60,6 +60,8 @@ struct Entry {
     end: usize,
     kind: BlockKind,
     revision: u64,
+    summary: WidthSummary,
+    has_note: bool,
 }
 
 /// Packed width-independent layouts for the whole workspace. The only
@@ -67,7 +69,11 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct MemoryLayouts {
     bytes: Vec<u8>,
-    entries: HashMap<NodeId, Entry>,
+    entries: HashMap<NodeId, usize>,
+    slots: Vec<Option<Entry>>,
+    free: Vec<usize>,
+    ordered_revision: Option<u64>,
+    ordered_len: usize,
     unused: usize,
 }
 
@@ -78,6 +84,8 @@ impl MemoryLayouts {
         let mut stmt = conn.prepare("SELECT id, fingerprint, body, note FROM node_layout WHERE font = ? ORDER BY id")?;
         let mut rows = stmt.query([font])?;
         let mut layouts = Self::default();
+        layouts.entries.reserve(tree.record_count());
+        layouts.slots.reserve(tree.record_count());
         let mut rows_read = 0;
         while let Some(row) = rows.next()? {
             rows_read += 1;
@@ -85,7 +93,7 @@ impl MemoryLayouts {
             let Some(node) = tree.record(id) else { continue };
             if let (ValueRef::Blob(key), ValueRef::Blob(body), ValueRef::Blob(note)) = (row.get_ref(1)?, row.get_ref(2)?, row.get_ref(3)?) {
                 if key == fingerprint(&node.text, &node.note, &node.image, node.kind) {
-                    layouts.set(id, node.kind, tree.layout_revision(id), PreparedRow { body, note });
+                    layouts.set(id, node.kind, tree.layout_revision(id), !node.note.is_empty(), PreparedRow { body, note });
                 }
             }
         }
@@ -97,56 +105,223 @@ impl MemoryLayouts {
         Ok((layouts, marked))
     }
 
-    pub fn get(&self, id: NodeId, kind: BlockKind, revision: u64) -> Option<PreparedRow<'_>> {
-        let entry = self.entries.get(&id)?;
-        (entry.kind == kind && entry.revision == revision)
-            .then(|| PreparedRow { body: &self.bytes[entry.start..entry.note], note: &self.bytes[entry.note..entry.end] })
+    pub fn cached(&self, id: NodeId, revision: u64) -> Option<CachedRow<'_>> {
+        self.at(*self.entries.get(&id)?, revision)
     }
 
-    pub fn set(&mut self, id: NodeId, kind: BlockKind, revision: u64, row: PreparedRow<'_>) {
+    pub fn at(&self, slot: usize, revision: u64) -> Option<CachedRow<'_>> {
+        let entry = self.slots.get(slot)?.as_ref()?;
+        (entry.revision == revision).then(|| CachedRow {
+            kind: entry.kind,
+            has_note: entry.has_note,
+            summary: entry.summary,
+            data: PreparedRow { body: &self.bytes[entry.start..entry.note], note: &self.bytes[entry.note..entry.end] },
+        })
+    }
+
+    pub fn get(&self, id: NodeId, kind: BlockKind, revision: u64) -> Option<PreparedRow<'_>> {
+        self.cached(id, revision).filter(|row| row.kind == kind).map(|row| row.data)
+    }
+
+    pub fn set(&mut self, id: NodeId, kind: BlockKind, revision: u64, has_note: bool, row: PreparedRow<'_>) {
+        let slot = *self.entries.entry(id).or_insert_with(|| {
+            self.free.pop().unwrap_or_else(|| {
+                self.slots.push(None);
+                self.slots.len() - 1
+            })
+        });
+        let old = self.slots[slot];
         let size = row.body.len() + row.note.len();
-        let old = self.entries.get(&id).copied();
-        if let Some(old) = old.filter(|old| size <= old.end - old.start) {
-            let note = old.start + row.body.len();
-            let end = old.start + size;
-            self.bytes[old.start..note].copy_from_slice(row.body);
-            self.bytes[note..end].copy_from_slice(row.note);
-            self.unused += old.end - end;
-            self.entries.insert(id, Entry { start: old.start, note, end, kind, revision });
-        } else {
-            let start = self.bytes.len();
-            self.bytes.extend(row.body);
-            let note = self.bytes.len();
-            self.bytes.extend(row.note);
-            let end = self.bytes.len();
-            self.entries.insert(id, Entry { start, note, end, kind, revision });
-            if let Some(old) = old {
+        let reuse = old.filter(|entry| size <= entry.end - entry.start);
+        let start = reuse.map_or(self.bytes.len(), |entry| entry.start);
+        let note = start + row.body.len();
+        let end = note + row.note.len();
+        if end > self.bytes.len() {
+            self.bytes.resize(end, 0);
+        }
+        self.bytes[start..note].copy_from_slice(row.body);
+        self.bytes[note..end].copy_from_slice(row.note);
+        if let Some(old) = old {
+            self.unused += old.end - old.start - if reuse.is_some() { size } else { 0 };
+        }
+        self.slots[slot] = Some(Entry { start, note, end, kind, revision, has_note, summary: WidthSummary::read(row.body) });
+    }
+
+    pub fn remove(&mut self, id: NodeId) {
+        if let Some(&slot) = self.entries.get(&id) {
+            if let Some(old) = self.slots[slot].take() {
                 self.unused += old.end - old.start;
+            }
+            if slot >= self.ordered_len {
+                self.entries.remove(&id);
+                self.free.push(slot);
             }
         }
     }
 
-    pub fn remove(&mut self, id: NodeId) {
-        if let Some(old) = self.entries.remove(&id) {
-            self.unused += old.end - old.start;
+    /// Reserve one slot per ordinary row, including nodes still being prepared.
+    pub fn order(&mut self, revision: u64, rows: &[flowie_core::Row]) {
+        if self.ordered_revision == Some(revision) {
+            return;
         }
+        let mut slots = vec![None; rows.len()];
+        for (i, row) in rows.iter().enumerate() {
+            if let Some(old) = self.entries.insert(row.id, i) {
+                slots[i] = self.slots[old].take();
+            }
+        }
+        // Hidden records still belong to the workspace. Old holes can be dropped.
+        let old = &mut self.slots;
+        self.entries.retain(|id, slot| {
+            if rows.get(*slot).is_some_and(|row| row.id == *id) {
+                return true;
+            }
+            if let Some(entry) = old[*slot].take() {
+                *slot = slots.len();
+                slots.push(Some(entry));
+                true
+            } else {
+                false
+            }
+        });
+        self.slots = slots;
+        self.free.clear();
+        self.ordered_len = rows.len();
+        self.ordered_revision = Some(revision);
+        self.pack();
     }
 
     pub fn compact(&mut self) {
-        if self.unused < 1024 * 1024 || self.unused < self.bytes.len() / 2 {
-            return;
+        if self.unused >= 1024 * 1024 && self.unused >= self.bytes.len() / 2 {
+            self.pack();
         }
+    }
+
+    fn pack(&mut self) {
         let mut data = Vec::with_capacity(self.bytes.len() - self.unused);
-        for entry in self.entries.values_mut() {
+        for entry in self.slots.iter_mut().flatten() {
             let start = data.len();
             data.extend_from_slice(&self.bytes[entry.start..entry.end]);
-            entry.note = start + entry.note - entry.start;
+            entry.note = start + (entry.note - entry.start);
             entry.start = start;
             entry.end = data.len();
         }
         self.bytes = data;
         self.unused = 0;
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CachedRow<'a> {
+    pub kind: BlockKind,
+    pub has_note: bool,
+    pub data: PreparedRow<'a>,
+    pub summary: WidthSummary,
+}
+
+/// Bounds for greedy wrapping on an exact 1/4096 px grid. MAX marks unsupported streams.
+#[derive(Clone, Copy)]
+pub(super) struct WidthSummary {
+    total: u32,
+    word: u32,
+    spaces: u32,
+    single_run: bool,
+}
+
+impl WidthSummary {
+    const SCALE: f32 = 4096.;
+    const INVALID: Self = Self { total: u32::MAX, word: 0, spaces: 0, single_run: false };
+
+    fn units(px: f32) -> Option<u32> {
+        let scaled = px * Self::SCALE;
+        (scaled >= 0. && scaled <= (1 << 24) as f32 && scaled.fract() == 0.).then_some(scaled as u32)
+    }
+
+    fn read(bytes: &[u8]) -> Self {
+        Self::parse(bytes).unwrap_or(Self::INVALID)
+    }
+
+    fn parse(mut bytes: &[u8]) -> Option<Self> {
+        let mut out = Self { total: 0, word: 0, spaces: 0, single_run: false };
+        if bytes.is_empty() {
+            return Some(out);
+        }
+        let space = take_width(&mut bytes)?;
+        let mut trailing = 0u32;
+        let mut first = true;
+        let mut previous_end = 0usize;
+        while let Some(&op) = bytes.first() {
+            let (width, count) = match op {
+                SPACE => {
+                    bytes = &bytes[1..];
+                    (space, 1)
+                }
+                OTHER_SPACE => {
+                    bytes = &bytes[1..];
+                    (take_width(&mut bytes)?, 1)
+                }
+                SAME_WIDTH_RUN => {
+                    bytes = &bytes[1..];
+                    let width = take_width(&mut bytes)?;
+                    let count = take_offset(&mut bytes)?;
+                    if !(2..=MAX_RUN).contains(&count) {
+                        return None;
+                    }
+                    out.single_run = first && bytes.is_empty();
+                    (width, count as u32)
+                }
+                0..=0x7f => {
+                    let width = take_width(&mut bytes)?;
+                    word_range(width, &mut bytes, &mut previous_end)?;
+                    (width, 1)
+                }
+                _ => return None,
+            };
+            let units = Self::units(width)?;
+            out.total = out.total.checked_add(units.checked_mul(count)?)?;
+            if matches!(op, SPACE | OTHER_SPACE) {
+                trailing += units;
+                out.spaces = out.spaces.max(trailing);
+            } else {
+                trailing = 0;
+                out.word = out.word.max(units);
+            }
+            first = false;
+        }
+        Some(out)
+    }
+
+    pub fn lines(self, width: f32) -> Option<usize> {
+        let w = Self::units(width)?;
+        if self.total == u32::MAX || self.word > w || u64::from(w) + u64::from(self.spaces) + u64::from(self.word) > 1 << 24 {
+            return None;
+        }
+        if self.total <= w {
+            return Some(1);
+        }
+        if self.single_run && self.word > 0 {
+            return Some((self.total / self.word).div_ceil(w / self.word) as usize);
+        }
+        if w <= self.word {
+            return None;
+        }
+        // Spaces can hang past the margin. Each closed line exceeds w - word.
+        let least = self.total.div_ceil(w + self.spaces);
+        let most = self.total.div_ceil(w - self.word);
+        (least == most).then_some(least as usize)
+    }
+}
+
+fn word_range(word: f32, bytes: &mut &[u8], previous_end: &mut usize) -> Option<Option<std::ops::Range<usize>>> {
+    if word > MIN_TEXT_WIDTH {
+        let len = take_offset(bytes)?;
+        if len != 0 {
+            let start = previous_end.checked_add(take_offset(bytes)?)?;
+            *previous_end = start.checked_add(len)?;
+            return Some(Some(start..*previous_end));
+        }
+    }
+    Some(None)
 }
 
 /// Measurements of a single stored node. Mirrors can reuse the source's
@@ -470,17 +645,12 @@ pub(super) fn wrapped_lines<'a>(
         }
         let word = take_width(&mut bytes)?;
         let mut oversized = None;
-        if word > MIN_TEXT_WIDTH {
-            let len = take_offset(&mut bytes)?;
-            if len > 0 {
-                let start = previous_end.checked_add(take_offset(&mut bytes)?)?;
-                previous_end = start.checked_add(len)?;
-                if word > width {
-                    if let Some(make_plain) = plain_text.take() {
-                        plain = Some(make_plain());
-                    }
-                    oversized = Some(plain.as_deref()?.get(start..previous_end)?);
+        if let Some(range) = word_range(word, &mut bytes, &mut previous_end)? {
+            if word > width {
+                if let Some(make_plain) = plain_text.take() {
+                    plain = Some(make_plain());
                 }
+                oversized = Some(plain.as_deref()?.get(range)?);
             }
         }
         if x > 0. && x + word > width {
@@ -585,6 +755,50 @@ mod tests {
     }
 
     #[test]
+    fn summary_agrees_with_wrapping_including_hanging_spaces() {
+        let samples = ["", "    ", "  abc   abc  ", "中中中中中中", "abc 中文 X中", "a\nb", "abc\t文  ", "XXXXXX longword"];
+        for advance in [3.25, 7.1, 15., 16.5, 0.] {
+            for text in samples {
+                let glyph = |ch| if ch == ' ' { 4.125 } else { advance };
+                let bytes = prepare(text, glyph);
+                let summary = WidthSummary::read(&bytes);
+                for quarter in 64..=1600 {
+                    let width = quarter as f32 / 4.;
+                    if let Some(lines) = summary.lines(width) {
+                        assert_eq!(wrapped_lines(&bytes, width, || Cow::Borrowed(text), glyph), Some(lines));
+                    }
+                }
+            }
+        }
+        let pure = WidthSummary::read(&prepare("中中中中", |_| 16.5));
+        assert_eq!(pure.lines(33.), Some(2));
+        assert_eq!(WidthSummary::read(&prepare("中\n中", |_| 10.)).lines(200.), None);
+    }
+
+    #[test]
+    fn ordered_slots_survive_edits_removal_and_repacking() {
+        use flowie_core::Row;
+        let (a, b, c) = (NodeId(1), NodeId(2), NodeId(3));
+        let mut layouts = MemoryLayouts::default();
+        let row = |id| Row { id, depth: 0 };
+        let payload = |body| PreparedRow { body, note: &[] };
+        layouts.set(a, BlockKind::Bullet, 0, false, payload(b"a"));
+        layouts.set(b, BlockKind::Paragraph, 2, true, payload(b"bbb"));
+        layouts.order(1, &[row(b), row(c)]);
+        assert_eq!(layouts.at(0, 2).unwrap().data.body, b"bbb");
+        assert!(layouts.at(0, 3).is_none());
+        assert!(layouts.at(1, 0).is_none());
+        layouts.set(c, BlockKind::H3, 1, false, payload(b"c"));
+        layouts.set(b, BlockKind::Code, 3, false, payload(b"longer"));
+        layouts.remove(c);
+        layouts.order(2, &[row(a), row(b)]);
+        assert_eq!(layouts.at(0, 0).unwrap().data.body, b"a");
+        assert_eq!(layouts.at(1, 3).unwrap().kind, BlockKind::Code);
+        assert!(layouts.cached(c, 1).is_none());
+        assert_eq!(layouts.bytes, b"alonger");
+    }
+
+    #[test]
     fn whole_cache_load_validates_content_and_tracks_layout_generations() {
         use flowie_core::ROOT;
         let dir = tempfile::tempdir().unwrap();
@@ -611,9 +825,9 @@ mod tests {
         tree.set_text(b, "next");
         let revision = tree.layout_revision(b);
         assert!(data.get(b, BlockKind::Bullet, revision).is_none());
-        data.set(b, BlockKind::Bullet, revision, PreparedRow { body: &[2; 2], note: &[3; 8] });
+        data.set(b, BlockKind::Bullet, revision, false, PreparedRow { body: &[2; 2], note: &[3; 8] });
         assert_eq!(data.get(b, BlockKind::Bullet, revision).unwrap().note, &[3; 8]);
-        data.set(b, BlockKind::Bullet, revision, PreparedRow { body: &[4; 1], note: &[] });
+        data.set(b, BlockKind::Bullet, revision, false, PreparedRow { body: &[4; 1], note: &[] });
         assert_eq!(data.get(b, BlockKind::Bullet, revision).unwrap().body, &[4]);
         data.remove(a);
         assert!(data.get(a, BlockKind::Bullet, 0).is_none());

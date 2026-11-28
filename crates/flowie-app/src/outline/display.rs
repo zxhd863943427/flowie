@@ -74,6 +74,10 @@ impl Preorder {
         Self { revision: tree.outline_revision(), rows, mirrors, segments, positions }
     }
 
+    pub(super) fn rows_at_revision(&self, revision: u64) -> Option<&[Row]> {
+        (self.revision == revision).then_some(&self.rows)
+    }
+
     fn page(&self, root: NodeId) -> Option<(usize, Vec<Row>)> {
         let (range, base) = if let Some(range) = self.segments.get(&root) {
             (range.clone(), 0)

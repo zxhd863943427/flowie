@@ -27,8 +27,8 @@ use gpui::{px, Context, Font, FontId, ListOffset, ListState, Pixels, TextSystem,
 use sha2::{Digest, Sha256};
 
 use super::height_cache::{
-    body_font, glyph_advance, wrapped_lines, DiskLayoutCache, Glyphs, HeightLayout, LayoutInput, LayoutUpdate, LayoutWriter, MemoryLayouts,
-    PreparedRow, BATCH,
+    body_font, glyph_advance, wrapped_lines, CachedRow, DiskLayoutCache, Glyphs, HeightLayout, LayoutInput, LayoutUpdate, LayoutWriter,
+    MemoryLayouts, BATCH,
 };
 use super::{row_metrics, Outline, HEAD, INDENT, PAD_X};
 use crate::ui::anim::Channel;
@@ -438,20 +438,45 @@ impl Outline {
         let system = window.text_system();
         let column = f32::from_bits(layout.column);
         let tree = &self.ws.tree;
+        let ordered = self.preorder_start.and_then(|start| {
+            if self.display.len() != self.rows.len() || self.heights.disk.is_none() {
+                return None;
+            }
+            let revision = tree.outline_revision();
+            self.heights.layouts.order(revision, self.preorder.as_ref()?.rows_at_revision(revision)?);
+            Some(start)
+        });
         let layouts = &self.heights.layouts;
         let glyphs = &mut self.heights.glyphs;
-        for d in &self.display {
+        for (i, d) in self.display.iter().enumerate() {
             if d.leaving {
                 values.push(0.);
                 continue;
             }
             let id = d.row.id;
+            if let Some(start) = ordered {
+                if let Some(cached) = layouts.at(start + i, tree.layout_revision(id)).filter(|c| c.kind != BlockKind::Image) {
+                    values.push(predict_row_height(
+                        || tree.node(id),
+                        cached.kind,
+                        cached.has_note,
+                        d.row.depth,
+                        None,
+                        column,
+                        Some(cached),
+                        fonts,
+                        system,
+                        glyphs,
+                    ));
+                    continue;
+                }
+            }
             let Some(node) = tree.get(id) else {
                 values.push(0.);
                 continue;
             };
             let source = if node.mirror == ROOT { node } else { tree.get(node.mirror).unwrap_or(node) };
-            let prepared = layouts.get(source.id, node.kind, tree.layout_revision(source.id));
+            let prepared = layouts.cached(source.id, tree.layout_revision(source.id)).filter(|row| row.kind == node.kind);
             let image_box = if node.kind == BlockKind::Image {
                 let image = &source.image;
                 self.ws
@@ -463,7 +488,18 @@ impl Outline {
             } else {
                 None
             };
-            values.push(predict_row_height(source, node.kind, d.row.depth, image_box, column, prepared, fonts, system, glyphs));
+            values.push(predict_row_height(
+                || source,
+                node.kind,
+                !source.note.is_empty(),
+                d.row.depth,
+                image_box,
+                column,
+                prepared,
+                fonts,
+                system,
+                glyphs,
+            ));
         }
         values.push(self.heights.page.edges.1.unwrap_or(40.));
 
@@ -585,7 +621,7 @@ impl Outline {
                         for (id, update) in updates {
                             match (tree.record(id), update) {
                                 (Some(node), Some(update)) if node.kind == update.kind && tree.layout_revision(id) == update.revision => {
-                                    layouts.set(id, update.kind, update.revision, update.row());
+                                    layouts.set(id, update.kind, update.revision, !node.note.is_empty(), update.row());
                                 }
                                 (None, _) => layouts.remove(id),
                                 _ => {}
@@ -638,13 +674,14 @@ impl Outline {
 }
 
 /// Work out a row's height from its prepared text or the current document.
-fn predict_row_height(
-    src: &Node,
+fn predict_row_height<'a>(
+    source: impl Fn() -> &'a Node,
     kind: BlockKind,
+    has_note: bool,
     depth: u16,
     image_box: Option<(f32, f32)>,
     column: f32,
-    prepared: Option<PreparedRow<'_>>,
+    prepared: Option<CachedRow<'_>>,
     fonts: [FontId; 3],
     system: &TextSystem,
     glyphs: &mut Glyphs,
@@ -655,19 +692,19 @@ fn predict_row_height(
     let image = image_box.map_or(0., |(_, h)| h + 6.);
     let font = body_font(kind, fonts);
     let mut advance = |ch| glyph_advance(glyphs, system, font, font_size, ch);
-    let plain = || if code { Cow::Borrowed(src.text.as_str()) } else { Cow::Owned(markup::plain_text(&src.text)) };
+    let plain = || if code { Cow::Borrowed(source().text.as_str()) } else { Cow::Owned(markup::plain_text(&source().text)) };
     let lines = prepared
-        .and_then(|entry| wrapped_lines(entry.body, width, plain, &mut advance))
+        .and_then(|entry| entry.summary.lines(width).or_else(|| wrapped_lines(entry.data.body, width, plain, &mut advance)))
         .unwrap_or_else(|| wrap_lines(&plain(), width, advance));
     let mut h = top_pad + 3. + lines as f32 * line_h + image;
     if code {
         h += 8.;
     }
-    if !src.note.is_empty() {
+    if has_note {
         let mut advance = |ch| glyph_advance(glyphs, system, fonts[0], 13., ch);
-        let plain = || Cow::Owned(markup::plain_text(&src.note));
+        let plain = || Cow::Owned(markup::plain_text(&source().note));
         let lines = prepared
-            .and_then(|entry| wrapped_lines(entry.note, width, plain, &mut advance))
+            .and_then(|entry| wrapped_lines(entry.data.note, width, plain, &mut advance))
             .unwrap_or_else(|| wrap_lines(&plain(), width, advance));
         h += lines as f32 * 20.;
     }
