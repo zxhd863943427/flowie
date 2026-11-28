@@ -138,11 +138,6 @@ impl Outline {
         self.remember_scroll();
         let came_from = self.zoom;
         self.heights.end_drag();
-        let normal_page = query.as_deref().unwrap_or(&self.query).is_empty();
-        let cached = if normal_page { self.take_cached_page(id) } else { None };
-        if id != came_from || query.as_ref().is_some_and(|q| *q != self.query) {
-            self.park_page();
-        }
         if let Some(query) = query {
             self.query = query;
         }
@@ -156,11 +151,7 @@ impl Outline {
         self.block = None;
         self.ws.history.seal();
         self.anims.clear();
-        if let Some(page) = cached {
-            self.restore_cached_page(page);
-        } else {
-            self.refresh_reset();
-        }
+        self.refresh_reset();
         self.zoom_tween = Some(Tween::new(anim::ZOOM));
         self.set_meta("zoom", &id.to_string());
         let top = self.restore_scroll();

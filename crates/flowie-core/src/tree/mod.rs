@@ -46,6 +46,8 @@ pub struct Tree {
     dirty: HashSet<NodeId>,
     /// Optional change tracking for a consumer of the node layout data.
     layout_changes: Option<HashSet<NodeId>>,
+    /// Layout generations for records changed since this tree was loaded.
+    layout_revisions: HashMap<NodeId, u64>,
     /// Bumped on every mutation; lets views cache derived data.
     revision: u64,
     /// Virtual row id -> real node id (rows inside mirrors).
@@ -351,6 +353,10 @@ impl Tree {
         self.layout_changes.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
+    pub fn layout_revision(&self, id: NodeId) -> u64 {
+        self.layout_revisions.get(&id).copied().unwrap_or(0)
+    }
+
     /// The real node behind a (possibly virtual) id.
     #[inline]
     pub fn resolve(&self, id: NodeId) -> NodeId {
@@ -405,6 +411,10 @@ impl Tree {
     /// Every record except the root, reachable or not, in no particular order.
     pub fn records(&self) -> impl Iterator<Item = &Node> {
         self.nodes.values().filter(|n| n.id != ROOT)
+    }
+
+    pub fn record_count(&self) -> usize {
+        self.nodes.len().saturating_sub(1)
     }
 
     /// Reachable starred nodes, in starred-list order (star key, then id). A star on a
@@ -731,6 +741,11 @@ impl Tree {
             before.zip(after).is_some_and(|(a, b)| a.text == b.text && a.note == b.note && a.kind == b.kind && a.image == b.image);
         if !unchanged {
             changes.insert(id);
+            if after.is_some() {
+                self.layout_revisions.insert(id, self.revision + 1);
+            } else {
+                self.layout_revisions.remove(&id);
+            }
         }
     }
 

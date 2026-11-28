@@ -1,12 +1,8 @@
 //! Keep the flattened rows, list positions, and row animations in sync.
 
-use std::collections::{HashMap, VecDeque};
-
 use flowie_core::{merge_leaving, DisplayRow, NodeId, Row, ROOT};
-use gpui::{px, ListAlignment, ListOffset, ListState, Pixels};
+use gpui::{px, ListAlignment, ListState, Pixels};
 
-use super::height_cache::HeightLayout;
-use super::heights::PageHeights;
 use super::{Outline, Target, HEAD};
 
 /// Above this many rows appearing or disappearing at once, they do without the
@@ -19,10 +15,6 @@ const BULK_ROWS: usize = 200;
 
 /// Maximum rows sampled when estimating GPUI's uniform fallback height.
 const HINT_SAMPLE: usize = 64;
-/// Bound the retained list state and row indexes, in addition to the active page.
-const MAX_CACHED_PAGES: usize = 2;
-const MAX_CACHED_ROWS: usize = 350_000;
-
 use crate::ui::anim::{self, Channel};
 
 /// Evenly spaced indices across `0..len`, capped at `max_samples`.
@@ -31,98 +23,11 @@ fn sample_indices(len: usize, max_samples: usize) -> impl Iterator<Item = usize>
     (0..len).step_by(step)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PageKey {
-    zoom: NodeId,
-    hide_completed: bool,
-    revision: u64,
-    blobs: usize,
-    layout: HeightLayout,
-}
-
-pub(super) struct CachedPage {
-    key: PageKey,
-    rows: Vec<Row>,
-    display: Vec<DisplayRow>,
-    row_pos: HashMap<NodeId, usize>,
-    display_pos: HashMap<NodeId, usize>,
-    list: ListState,
-    heights: PageHeights,
-}
-
-#[derive(Default)]
-pub(super) struct PageCache(VecDeque<CachedPage>);
-
-impl PageCache {
-    fn take(&mut self, key: PageKey) -> Option<CachedPage> {
-        self.0.retain(|page| page.key.revision == key.revision && page.key.blobs == key.blobs);
-        let ix = self.0.iter().position(|page| page.key == key)?;
-        self.0.remove(ix)
-    }
-
-    fn insert(&mut self, page: CachedPage) {
-        self.0.retain(|other| other.key != page.key);
-        self.0.push_back(page);
-        while self.0.len() > MAX_CACHED_PAGES || self.0.iter().map(|page| page.display.len()).sum::<usize>() > MAX_CACHED_ROWS {
-            self.0.pop_front();
-        }
-    }
-}
-
 pub(super) fn outline_list() -> ListState {
     ListState::new(0, ListAlignment::Top, px(600.))
 }
 
 impl Outline {
-    fn page_key(&self, zoom: NodeId) -> Option<PageKey> {
-        let mut layout = self.heights.layout()?;
-        let list_w = f32::from(self.list.viewport_bounds().size.width);
-        if list_w > 0. {
-            layout.column = self.height_column(list_w).to_bits();
-        }
-        Some(PageKey { zoom, hide_completed: self.hide_completed, revision: self.ws.tree.revision(), blobs: self.ws.blobs.len(), layout })
-    }
-
-    pub(super) fn take_cached_page(&mut self, zoom: NodeId) -> Option<CachedPage> {
-        self.page_cache.take(self.page_key(zoom)?)
-    }
-
-    pub(super) fn park_page(&mut self) {
-        if !self.query.is_empty()
-            || self.display.len() != self.rows.len()
-            || self.display.len() > MAX_CACHED_ROWS
-            || self.anims.any_running()
-        {
-            return;
-        }
-        let Some(key) = self.page_key(self.zoom) else { return };
-        if !self.heights.can_park(key.zoom, key.layout, key.revision, key.blobs) {
-            return;
-        }
-        self.page_cache.insert(CachedPage {
-            key,
-            rows: std::mem::take(&mut self.rows),
-            display: std::mem::take(&mut self.display),
-            row_pos: std::mem::take(&mut self.row_pos),
-            display_pos: std::mem::take(&mut self.display_pos),
-            list: std::mem::replace(&mut self.list, outline_list()),
-            heights: std::mem::take(&mut self.heights.page),
-        });
-    }
-
-    pub(super) fn restore_cached_page(&mut self, page: CachedPage) {
-        self.rows = page.rows;
-        self.display = page.display;
-        self.row_pos = page.row_pos;
-        self.display_pos = page.display_pos;
-        self.list = page.list;
-        self.heights.page = page.heights;
-        self.highlight_terms.clear();
-        // Navigation restores the current anchor after installing the list,
-        // including the case where the page should start at its header.
-        self.list.scroll_to(ListOffset { item_ix: 0, offset_in_item: Pixels::ZERO });
-    }
-
     /// Recompute visible rows. With `animate`, rows that appear grow in and
     /// rows that disappear shrink out.
     pub fn refresh(&mut self, animate: bool) {
@@ -185,18 +90,22 @@ impl Outline {
 
     /// Install a new display list: index it, then splice or reset the list view.
     fn set_display(&mut self, old: &[DisplayRow], new: Vec<DisplayRow>, reset_list: bool) {
-        let mut pos = std::collections::HashMap::with_capacity(new.len());
-        for (ix, d) in new.iter().enumerate() {
-            // A live row wins over a leaving copy of the same id.
-            pos.entry(d.row.id)
-                .and_modify(|v| {
-                    if !d.leaving {
-                        *v = ix
-                    }
-                })
-                .or_insert(ix);
+        self.display_pos.clear();
+        if new.len() != self.rows.len() {
+            // Without leaving rows the live index already gives display positions.
+            self.display_pos.reserve(new.len());
+            for (ix, d) in new.iter().enumerate() {
+                // A live row wins over a leaving copy of the same id.
+                self.display_pos
+                    .entry(d.row.id)
+                    .and_modify(|v| {
+                        if !d.leaving {
+                            *v = ix
+                        }
+                    })
+                    .or_insert(ix);
+            }
         }
-        self.display_pos = pos;
         if reset_list {
             self.list.reset_with_uniform_height(new.len() + HEAD + 1, self.row_height_hint(&new));
         } else {
@@ -235,12 +144,12 @@ impl Outline {
         // With the header at the top, the rows below it can change freely.
         let Some(top) = top else { return };
         // Keep the row that was at the top where it was, by identity.
-        if let Some(ix) = anchor.and_then(|id| self.display_pos.get(&id).copied()) {
+        if let Some(ix) = anchor.and_then(|id| self.display_positions().get(&id).copied()) {
             self.list.scroll_to(gpui::ListOffset { item_ix: ix + HEAD, offset_in_item: scroll_top.offset_in_item });
         } else if !old.is_empty() && top == old.len() {
             self.list.scroll_to(gpui::ListOffset { item_ix: new.len() + HEAD, offset_in_item: scroll_top.offset_in_item });
         } else if let Some(row) = old.get(top) {
-            let positions = &self.display_pos;
+            let positions = self.display_positions();
             let ancestor = old[..top].iter().rev().filter(|d| d.row.depth < row.row.depth).find_map(|d| positions.get(&d.row.id).copied());
             let neighbor = || old[top..].iter().chain(old[..top].iter().rev()).find_map(|d| positions.get(&d.row.id).copied());
             let item_ix = ancestor.or_else(neighbor).map_or(0, |ix| ix + HEAD);
@@ -266,11 +175,6 @@ impl Outline {
         for ix in sample_indices(rows.len(), HINT_SAMPLE) {
             let d = rows[ix];
             if d.leaving {
-                continue;
-            }
-            if let Some(h) = self.heights.cached_height(d.row.id, d.row.depth) {
-                total += h;
-                count += 1;
                 continue;
             }
             let Some(node) = tree.get(d.row.id) else { continue };
@@ -329,7 +233,15 @@ impl Outline {
     }
 
     pub fn display_index(&self, id: NodeId) -> Option<usize> {
-        self.display_pos.get(&id).copied().filter(|&ix| !self.display[ix].leaving)
+        self.display_positions().get(&id).copied().filter(|&ix| !self.display[ix].leaving)
+    }
+
+    fn display_positions(&self) -> &std::collections::HashMap<NodeId, usize> {
+        if self.display_pos.is_empty() {
+            &self.row_pos
+        } else {
+            &self.display_pos
+        }
     }
 
     /// Whether the row of `id` is (at least partly) in the viewport.
@@ -396,62 +308,6 @@ impl Outline {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn snapshot(key: PageKey) -> CachedPage {
-        CachedPage {
-            key,
-            rows: Vec::new(),
-            display: Vec::new(),
-            row_pos: HashMap::new(),
-            display_pos: HashMap::new(),
-            list: outline_list(),
-            heights: PageHeights::default(),
-        }
-    }
-
-    #[test]
-    fn parked_pages_require_the_same_view_and_tree_revision() {
-        let key = PageKey {
-            zoom: NodeId::random(),
-            hide_completed: false,
-            layout: HeightLayout { column: 600f32.to_bits(), font: [1; 16] },
-            revision: 1,
-            blobs: 0,
-        };
-        let mut cache = PageCache::default();
-        cache.insert(snapshot(key));
-        assert!(cache.take(PageKey { hide_completed: true, ..key }).is_none());
-        let layout = HeightLayout { column: 640f32.to_bits(), ..key.layout };
-        assert!(cache.take(PageKey { layout, ..key }).is_none());
-        assert!(cache.take(key).is_some());
-
-        cache.insert(snapshot(key));
-        assert!(cache.take(PageKey { revision: 2, ..key }).is_none());
-        assert!(cache.take(key).is_none());
-
-        cache.insert(snapshot(key));
-        assert!(cache.take(PageKey { blobs: 1, ..key }).is_none());
-    }
-
-    #[test]
-    fn parked_pages_evict_the_oldest() {
-        let key = PageKey {
-            zoom: NodeId::random(),
-            hide_completed: false,
-            layout: HeightLayout { column: 600f32.to_bits(), font: [1; 16] },
-            revision: 1,
-            blobs: 0,
-        };
-        let second = PageKey { zoom: NodeId::random(), ..key };
-        let third = PageKey { zoom: NodeId::random(), ..key };
-        let mut cache = PageCache::default();
-        for page in [key, second, third] {
-            cache.insert(snapshot(page));
-        }
-        assert!(cache.take(key).is_none());
-        assert!(cache.take(second).is_some());
-        assert!(cache.take(third).is_some());
-    }
 
     #[test]
     fn sample_indices_is_bounded_and_spread() {

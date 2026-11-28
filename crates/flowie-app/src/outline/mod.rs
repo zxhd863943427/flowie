@@ -264,7 +264,6 @@ pub struct Outline {
     /// change, so per-row lookups during render are O(1).
     row_pos: std::collections::HashMap<NodeId, usize>,
     display_pos: std::collections::HashMap<NodeId, usize>,
-    page_cache: display::PageCache,
     /// The one floating popover (references, hidden path levels).
     pub popover: crate::overlays::popover::PopoverState,
     /// Text removed by ⌃K, put back by ⌃Y (macOS keeps this apart from the clipboard).
@@ -327,6 +326,7 @@ impl Outline {
         if !ws.tree.contains(zoom) {
             zoom = ROOT;
         }
+        let heights = heights::Heights::new(db_path.as_deref(), &ws.tree, window);
         let mut this = Outline {
             focus: cx.focus_handle(),
             ws,
@@ -366,7 +366,6 @@ impl Outline {
             toast: None,
             row_pos: Default::default(),
             display_pos: Default::default(),
-            page_cache: Default::default(),
             popover: Default::default(),
             menu: None,
             app_menu: None,
@@ -375,7 +374,7 @@ impl Outline {
             package_import: None,
             image_preview: None,
             follow_edit: 0,
-            heights: heights::Heights::new(db_path_for_config.as_deref()),
+            heights,
             whats_new_pending: None,
             save_error: None,
             load_error: None,

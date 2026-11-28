@@ -4,9 +4,9 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use flowie_core::{markup, BlockKind, Node, NodeId};
+use flowie_core::{markup, BlockKind, Node, NodeId, Tree};
 use gpui::{px, FontId, Task, TextSystem};
-use rusqlite::{params, params_from_iter, types::ValueRef, Connection, OpenFlags, OptionalExtension, Rows};
+use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
 use super::heights::{is_cjk, MIN_TEXT_WIDTH};
@@ -36,11 +36,10 @@ pub(super) struct DiskLayoutCache {
     pub job: Option<Task<()>>,
     /// Signature of the fonts last scheduled for full validation this session.
     pub font: Option<[u8; 16]>,
-    reader: Option<Connection>,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct PreparedRow<'a> {
-    pub key: &'a [u8],
     pub body: &'a [u8],
     pub note: &'a [u8],
 }
@@ -50,72 +49,109 @@ impl DiskLayoutCache {
         let mut path = db.as_os_str().to_owned();
         // Version the derived format independently of the document database.
         path.push(".layout-v3.sqlite");
-        Self { path: path.into(), job: None, font: None, reader: None }
+        Self { path: path.into(), job: None, font: None }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    start: usize,
+    note: usize,
+    end: usize,
+    kind: BlockKind,
+    revision: u64,
+}
+
+/// Packed width-independent layouts for the whole workspace. The only
+/// per-node allocation is an entry in the index. The slices borrow this arena.
+#[derive(Default)]
+pub(super) struct MemoryLayouts {
+    bytes: Vec<u8>,
+    entries: HashMap<NodeId, Entry>,
+    unused: usize,
+}
+
+impl MemoryLayouts {
+    pub fn load(path: &Path, font: [u8; 16], tree: &Tree) -> rusqlite::Result<(Self, bool)> {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::ZERO)?;
+        let mut stmt = conn.prepare("SELECT id, fingerprint, body, note FROM node_layout WHERE font = ? ORDER BY id")?;
+        let mut rows = stmt.query([font])?;
+        let mut layouts = Self::default();
+        let mut rows_read = 0;
+        while let Some(row) = rows.next()? {
+            rows_read += 1;
+            let id = row.get(0)?;
+            let Some(node) = tree.record(id) else { continue };
+            if let (ValueRef::Blob(key), ValueRef::Blob(body), ValueRef::Blob(note)) = (row.get_ref(1)?, row.get_ref(2)?, row.get_ref(3)?) {
+                if key == fingerprint(&node.text, &node.note, &node.image, node.kind) {
+                    layouts.set(id, node.kind, tree.layout_revision(id), PreparedRow { body, note });
+                }
+            }
+        }
+        let complete = rows_read == layouts.entries.len() && rows_read == tree.record_count();
+        let marked = complete
+            && conn
+                .query_row("SELECT 1 FROM complete_layout WHERE font = ? AND rows = ?", params![font, rows_read as i64], |_| Ok(()))
+                .is_ok();
+        Ok((layouts, marked))
     }
 
-    /// One indexed read for each batch of rows missing a width-specific height.
-    pub fn connect_reader(&mut self) {
-        if self.reader.is_none() {
-            self.reader = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok();
-            if let Some(reader) = &self.reader {
-                let _ = reader.busy_timeout(std::time::Duration::ZERO);
+    pub fn get(&self, id: NodeId, kind: BlockKind, revision: u64) -> Option<PreparedRow<'_>> {
+        let entry = self.entries.get(&id)?;
+        (entry.kind == kind && entry.revision == revision)
+            .then(|| PreparedRow { body: &self.bytes[entry.start..entry.note], note: &self.bytes[entry.note..entry.end] })
+    }
+
+    pub fn set(&mut self, id: NodeId, kind: BlockKind, revision: u64, row: PreparedRow<'_>) {
+        let size = row.body.len() + row.note.len();
+        let old = self.entries.get(&id).copied();
+        if let Some(old) = old.filter(|old| size <= old.end - old.start) {
+            let note = old.start + row.body.len();
+            let end = old.start + size;
+            self.bytes[old.start..note].copy_from_slice(row.body);
+            self.bytes[note..end].copy_from_slice(row.note);
+            self.unused += old.end - end;
+            self.entries.insert(id, Entry { start: old.start, note, end, kind, revision });
+        } else {
+            let start = self.bytes.len();
+            self.bytes.extend(row.body);
+            let note = self.bytes.len();
+            self.bytes.extend(row.note);
+            let end = self.bytes.len();
+            self.entries.insert(id, Entry { start, note, end, kind, revision });
+            if let Some(old) = old {
+                self.unused += old.end - old.start;
             }
         }
     }
 
-    pub fn rows_ready(&self, font: [u8; 16]) -> Option<usize> {
-        let rows: i64 = self.reader.as_ref()?.query_row("SELECT rows FROM complete_layout WHERE font = ?", [font], |r| r.get(0)).ok()?;
-        usize::try_from(rows).ok()
-    }
-
-    /// Visit measurements in node-ID order. For a page covering much of the cache,
-    /// one ordered scan avoids thousands of random lookups and BLOB copies.
-    pub fn visit_sorted(
-        &self,
-        ids: &[NodeId],
-        font: [u8; 16],
-        total: usize,
-        mut visit: impl FnMut(NodeId, PreparedRow<'_>),
-    ) -> rusqlite::Result<()> {
-        let Some(reader) = &self.reader else { return Ok(()) };
-        let (Some(first), Some(last)) = (ids.first(), ids.last()) else { return Ok(()) };
-        if ids.len() >= 4096 && ids.len() >= total / 4 {
-            let mut stmt = reader
-                .prepare_cached("SELECT id, fingerprint, body, note FROM node_layout WHERE id BETWEEN ? AND ? AND font = ? ORDER BY id")?;
-            return visit_rows(stmt.query(params![first, last, font])?, &mut visit);
-        }
-
-        static QUERY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        let query = QUERY.get_or_init(|| {
-            let placeholders = std::iter::repeat_n("?", BATCH).collect::<Vec<_>>().join(",");
-            format!("SELECT id, fingerprint, body, note FROM node_layout WHERE font = ? AND id IN ({placeholders}) ORDER BY id")
-        });
-        let mut stmt = reader.prepare_cached(query)?;
-        for ids in ids.chunks(BATCH) {
-            let ids = ids.iter().map(Some).chain(std::iter::repeat(None)).take(BATCH);
-            let bindings = std::iter::once(&font as &dyn rusqlite::ToSql).chain(ids.map(|id| match id {
-                Some(id) => id as &dyn rusqlite::ToSql,
-                None => &rusqlite::types::Null as &dyn rusqlite::ToSql,
-            }));
-            visit_rows(stmt.query(params_from_iter(bindings))?, &mut visit)?;
-        }
-        Ok(())
-    }
-}
-
-fn visit_rows(mut rows: Rows<'_>, visit: &mut impl FnMut(NodeId, PreparedRow<'_>)) -> rusqlite::Result<()> {
-    while let Some(row) = rows.next()? {
-        if let (ValueRef::Blob(key), ValueRef::Blob(body), ValueRef::Blob(note)) = (row.get_ref(1)?, row.get_ref(2)?, row.get_ref(3)?) {
-            visit(row.get(0)?, PreparedRow { key, body, note });
+    pub fn remove(&mut self, id: NodeId) {
+        if let Some(old) = self.entries.remove(&id) {
+            self.unused += old.end - old.start;
         }
     }
-    Ok(())
+
+    pub fn compact(&mut self) {
+        if self.unused < 1024 * 1024 || self.unused < self.bytes.len() / 2 {
+            return;
+        }
+        let mut data = Vec::with_capacity(self.bytes.len() - self.unused);
+        for entry in self.entries.values_mut() {
+            let start = data.len();
+            data.extend_from_slice(&self.bytes[entry.start..entry.end]);
+            entry.note = start + entry.note - entry.start;
+            entry.start = start;
+            entry.end = data.len();
+        }
+        self.bytes = data;
+        self.unused = 0;
+    }
 }
 
 /// Measurements of a single stored node. Mirrors can reuse the source's
 /// measurements when their display kind agrees. Image dimensions already live in blobs.
 pub(super) struct LayoutInput {
-    id: NodeId,
     kind: BlockKind,
     text: String,
     note: String,
@@ -124,7 +160,7 @@ pub(super) struct LayoutInput {
 
 impl From<&Node> for LayoutInput {
     fn from(node: &Node) -> Self {
-        Self { id: node.id, kind: node.kind, text: node.text.clone(), note: node.note.clone(), image: node.image.clone() }
+        Self { kind: node.kind, text: node.text.clone(), note: node.note.clone(), image: node.image.clone() }
     }
 }
 
@@ -147,7 +183,6 @@ pub(super) fn body_font(kind: BlockKind, [regular, heading, code]: [FontId; 3]) 
 pub(super) struct LayoutWriter {
     conn: Connection,
     font: [u8; 16],
-    glyphs: Glyphs,
 }
 
 impl LayoutWriter {
@@ -164,7 +199,7 @@ impl LayoutWriter {
              CREATE TABLE IF NOT EXISTS complete_layout (font BLOB PRIMARY KEY, rows INTEGER NOT NULL) WITHOUT ROWID;",
         )?;
         conn.execute("DELETE FROM complete_layout WHERE font != ?", [font])?;
-        Ok(Self { conn, font, glyphs: HashMap::new() })
+        Ok(Self { conn, font })
     }
 
     pub fn mark_complete(&self, rows: usize) -> rusqlite::Result<()> {
@@ -193,32 +228,45 @@ impl LayoutWriter {
         tx.commit()
     }
 
-    pub fn write(&mut self, rows: Vec<(NodeId, Option<LayoutInput>)>, fonts: [FontId; 3], system: &TextSystem) -> rusqlite::Result<()> {
+    pub fn write(&mut self, rows: &[(NodeId, Option<LayoutUpdate>)]) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         {
-            let mut get = tx.prepare_cached("SELECT fingerprint FROM node_layout WHERE id = ? AND font = ?")?;
             let mut set = tx.prepare_cached("INSERT OR REPLACE INTO node_layout VALUES (?, ?, ?, ?, ?)")?;
             let mut delete = tx.prepare_cached("DELETE FROM node_layout WHERE id = ?")?;
             for (id, row) in rows {
-                let Some(row) = row else {
+                if let Some(row) = row {
+                    set.execute(params![id, self.font, row.key, row.body, row.note])?;
+                } else {
                     delete.execute([id])?;
-                    continue;
-                };
-                let key = fingerprint(&row.text, &row.note, &row.image, row.kind);
-                let old: Option<Vec<u8>> = get.query_row(params![row.id, self.font], |r| r.get(0)).optional()?;
-                if old.as_deref() == Some(key.as_slice()) {
-                    continue;
                 }
-                let body = if row.kind == BlockKind::Code { row.text } else { markup::plain_text(&row.text) };
-                let note = markup::plain_text(&row.note);
-                let body_font = body_font(row.kind, fonts);
-                let body_size = row_metrics(row.kind).0;
-                let body = prepare(&body, |ch| glyph_advance(&mut self.glyphs, system, body_font, body_size, ch));
-                let note = prepare(&note, |ch| glyph_advance(&mut self.glyphs, system, fonts[0], 13., ch));
-                set.execute(params![row.id, self.font, key, body, note])?;
             }
         }
         tx.commit()
+    }
+}
+
+pub(super) struct LayoutUpdate {
+    key: [u8; 16],
+    pub kind: BlockKind,
+    pub revision: u64,
+    body: Vec<u8>,
+    note: Vec<u8>,
+}
+
+impl LayoutUpdate {
+    pub fn build(row: LayoutInput, revision: u64, fonts: [FontId; 3], system: &TextSystem, glyphs: &mut Glyphs) -> Self {
+        let key = fingerprint(&row.text, &row.note, &row.image, row.kind);
+        let body = if row.kind == BlockKind::Code { row.text } else { markup::plain_text(&row.text) };
+        let note = markup::plain_text(&row.note);
+        let font = body_font(row.kind, fonts);
+        let size = row_metrics(row.kind).0;
+        let body = prepare(&body, |ch| glyph_advance(glyphs, system, font, size, ch));
+        let note = prepare(&note, |ch| glyph_advance(glyphs, system, fonts[0], 13., ch));
+        Self { key, kind: row.kind, revision, body, note }
+    }
+
+    pub fn row(&self) -> PreparedRow<'_> {
+        PreparedRow { body: &self.body, note: &self.note }
     }
 }
 
@@ -340,6 +388,41 @@ fn take_width(bytes: &mut &[u8]) -> Option<f32> {
     value.is_finite().then_some(value)
 }
 
+fn place_run(lines: &mut usize, x: &mut f32, width: f32, advance: f32, count: usize) {
+    // Every addition made by the original loop is exact in this range for
+    // integral inputs. Preserve floating-point rounding with the loop otherwise.
+    const EXACT_LIMIT: f32 = 8_388_608.;
+    if advance > 0.
+        && advance <= width
+        && width <= EXACT_LIMIT
+        && *x >= 0.
+        && *x <= EXACT_LIMIT
+        && width.fract() == 0.
+        && advance.fract() == 0.
+        && x.fract() == 0.
+    {
+        let width = width as usize;
+        let advance = advance as usize;
+        let first = (width.saturating_sub(*x as usize) / advance).min(count);
+        let remaining = count - first;
+        if remaining == 0 {
+            *x += (first * advance) as f32;
+        } else {
+            let per_line = width / advance;
+            *lines += remaining.div_ceil(per_line);
+            *x = (((remaining - 1) % per_line + 1) * advance) as f32;
+        }
+        return;
+    }
+    for _ in 0..count {
+        if *x > 0. && *x + advance > width {
+            *lines += 1;
+            *x = 0.;
+        }
+        *x += advance;
+    }
+}
+
 pub(super) fn wrapped_lines<'a>(
     mut bytes: &[u8],
     width: f32,
@@ -379,13 +462,7 @@ pub(super) fn wrapped_lines<'a>(
                 if advance < 0. || !(2..=MAX_RUN).contains(&count) {
                     return None;
                 }
-                for _ in 0..count {
-                    if x > 0. && x + advance > width {
-                        lines += 1;
-                        x = 0.;
-                    }
-                    x += advance;
-                }
+                place_run(&mut lines, &mut x, width, advance, count);
                 continue;
             }
             op if op > 0x7f => return None,
@@ -485,41 +562,63 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_reads_nodes_by_identity_and_fonts_independent_of_page() {
+    fn run_arithmetic_matches_sequential_placement_from_partial_lines() {
+        for width in [16., 27., 30., 31., 83., 83.5, 1200.] {
+            for advance in [0., 1., 4.1, 15., 20., 83.] {
+                for x in [0., 4., 4.25, 16., 79., 94., 2048.] {
+                    for count in [2, 3, 12, 127, 257] {
+                        let (mut old_lines, mut old_x) = (1, x);
+                        for _ in 0..count {
+                            if old_x > 0. && old_x + advance > width {
+                                old_lines += 1;
+                                old_x = 0.;
+                            }
+                            old_x += advance;
+                        }
+                        let (mut lines, mut end) = (1, x);
+                        place_run(&mut lines, &mut end, width, advance, count);
+                        assert_eq!((lines, end), (old_lines, old_x), "{width}, {advance}, {x}, {count}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn whole_cache_load_validates_content_and_tracks_layout_generations() {
+        use flowie_core::ROOT;
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("outline.sqlite");
-        let mut cache = DiskLayoutCache::beside(&db);
+        let cache = DiskLayoutCache::beside(&db);
         let font = [3; 16];
         let mut writer = LayoutWriter::open(&cache.path, font).unwrap();
-        let a = NodeId::random();
-        let b = NodeId::random();
-        let key = fingerprint("text", "note", "", BlockKind::Bullet);
-        for id in [a, b] {
+        let mut tree = Tree::new();
+        let a = tree.create_at(ROOT, 0, "text");
+        let b = tree.create_at(a, 0, "text");
+        let stale = tree.create_at(ROOT, 1, "test");
+        let key = fingerprint("text", "", "", BlockKind::Bullet);
+        for id in [a, b, stale] {
             writer.conn.execute("INSERT INTO node_layout VALUES (?, ?, ?, ?, ?)", params![id, font, key, [0u8; 4], [0u8; 4]]).unwrap();
         }
-        cache.connect_reader();
-        assert_eq!(cache.rows_ready(font), None);
-        writer.mark_complete(2).unwrap();
-        assert_eq!(cache.rows_ready(font), Some(2));
-        assert_eq!(cache.rows_ready([4; 16]), None);
-        let mut ids = [a, b];
-        ids.sort_unstable();
-        let read = || {
-            let mut rows = HashMap::new();
-            cache
-                .visit_sorted(&ids, font, 2, |id, row| {
-                    rows.insert(id, row.key.to_vec());
-                })
-                .unwrap();
-            rows
-        };
-        assert_eq!(read().len(), 2);
-        assert_eq!(read()[&b], key);
-        assert_ne!(fingerprint("test", "note", "", BlockKind::Bullet), key);
+        writer.mark_complete(3).unwrap();
+        let (mut data, complete) = MemoryLayouts::load(&cache.path, font, &tree).unwrap();
+        assert!(!complete);
+        assert_eq!(data.entries.len(), 2);
+        assert_eq!(MemoryLayouts::load(&cache.path, [4; 16], &tree).unwrap().0.entries.len(), 0);
+        assert!(data.get(b, BlockKind::Bullet, 0).is_some());
+        assert!(data.get(b, BlockKind::H1, 0).is_none());
+        tree.track_layout_changes();
+        tree.set_text(b, "next");
+        let revision = tree.layout_revision(b);
+        assert!(data.get(b, BlockKind::Bullet, revision).is_none());
+        data.set(b, BlockKind::Bullet, revision, PreparedRow { body: &[2; 2], note: &[3; 8] });
+        assert_eq!(data.get(b, BlockKind::Bullet, revision).unwrap().note, &[3; 8]);
+        data.set(b, BlockKind::Bullet, revision, PreparedRow { body: &[4; 1], note: &[] });
+        assert_eq!(data.get(b, BlockKind::Bullet, revision).unwrap().body, &[4]);
+        data.remove(a);
+        assert!(data.get(a, BlockKind::Bullet, 0).is_none());
         writer.prune(&[b]).unwrap();
-        let rows = read();
-        assert_eq!(rows.len(), 1);
-        assert!(rows.contains_key(&b));
+        assert_eq!(writer.conn.query_row("SELECT count(*) FROM node_layout", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         assert!(!db.exists());
     }
 }
