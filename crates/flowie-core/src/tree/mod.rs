@@ -50,6 +50,7 @@ pub struct Tree {
     layout_revisions: HashMap<NodeId, u64>,
     /// Bumped on every mutation; lets views cache derived data.
     revision: u64,
+    outline_revision: u64,
     /// Virtual row id -> real node id (rows inside mirrors).
     virtuals: HashMap<NodeId, NodeId>,
 }
@@ -145,9 +146,7 @@ impl Tree {
             }
         }
         tree.nodes.reserve(all.len());
-        tree.index.children.reserve(all.len());
         for n in all {
-            tree.index.children.entry(n.id).or_default();
             tree.index.children.entry(n.parent).or_default().push(n.id);
             tree.nodes.insert(n.id, n);
         }
@@ -157,11 +156,12 @@ impl Tree {
         }
         tree.repair_ranks();
         tree.derive_reach();
-        tree.break_cycles();
+        if tree.break_cycles() {
+            tree.derive_reach();
+        }
         for node in tree.nodes.values() {
             tree.index.update_reverse(node, true);
         }
-        tree.derive_reach();
         tree
     }
 
@@ -207,6 +207,14 @@ impl Tree {
         self.in_outline_order(ids)
     }
 
+    pub fn outline_revision(&self) -> u64 {
+        self.outline_revision
+    }
+
+    pub(crate) fn has_mirrors(&self) -> bool {
+        !self.index.mirrors.is_empty()
+    }
+
     /// Sort `ids` the way they appear reading the outline top to bottom (ids
     /// are random, so their own order means nothing).
     fn in_outline_order(&self, mut ids: Vec<NodeId>) -> Vec<NodeId> {
@@ -246,7 +254,7 @@ impl Tree {
     }
 
     /// Defensive: any node unreachable from the root (a parent cycle in bad data) moves to the root.
-    fn break_cycles(&mut self) {
+    fn break_cycles(&mut self) -> bool {
         let mut seen = HashSet::new();
         let mut stack = vec![ROOT];
         while let Some(id) = stack.pop() {
@@ -255,6 +263,7 @@ impl Tree {
             }
         }
         let lost: Vec<NodeId> = self.nodes.keys().copied().filter(|id| !seen.contains(id)).collect();
+        let repaired = !lost.is_empty();
         for id in lost {
             let old_parent = self.nodes[&id].parent;
             if let Some(list) = self.index.children.get_mut(&old_parent) {
@@ -269,6 +278,7 @@ impl Tree {
             self.relist(old_parent);
             self.relist(ROOT);
         }
+        repaired
     }
 
     /// Whether the records put `id` out of the root's reach, given what is already derived
@@ -645,7 +655,7 @@ impl Tree {
         self.index.children.entry(node.id).or_default();
         self.sync_index(before.as_ref(), Some(&node));
         let (id, new, parent) = (node.id, before.is_none(), node.parent);
-        self.record_layout_change(id, before.as_ref(), Some(&node));
+        self.record_view_changes(id, before.as_ref(), Some(&node));
         let old_parent = before.as_ref().map(|b| b.parent).filter(|p| *p != parent);
         self.journal.push(Change { id, before, after: Some(node.clone()) });
         self.dirty.insert(id);
@@ -682,7 +692,7 @@ impl Tree {
     /// Remove a record and save that, without journaling it.
     fn remove_record(&mut self, id: NodeId) -> Option<Node> {
         let before = self.nodes.remove(&id)?;
-        self.record_layout_change(id, Some(&before), None);
+        self.record_view_changes(id, Some(&before), None);
         if let Some(list) = self.index.children.get_mut(&before.parent) {
             list.retain(|c| *c != id);
         }
@@ -715,7 +725,7 @@ impl Tree {
             (state, _) => state,
         };
         self.sync_index(old.as_ref(), state.as_ref());
-        self.record_layout_change(id, old.as_ref(), state.as_ref());
+        self.record_view_changes(id, old.as_ref(), state.as_ref());
         if let Some(old) = old {
             if let Some(list) = self.index.children.get_mut(&old.parent) {
                 list.retain(|c| *c != id);
@@ -735,7 +745,14 @@ impl Tree {
         self.revision += 1;
     }
 
-    fn record_layout_change(&mut self, id: NodeId, before: Option<&Node>, after: Option<&Node>) {
+    fn record_view_changes(&mut self, id: NodeId, before: Option<&Node>, after: Option<&Node>) {
+        let same_position = before.zip(after).is_some_and(|(a, b)| {
+            a.parent == b.parent && a.rank == b.rank && a.collapsed == b.collapsed
+                && a.mirror == b.mirror && a.deleted_at == b.deleted_at
+        });
+        if !same_position {
+            self.outline_revision += 1;
+        }
         let Some(changes) = &mut self.layout_changes else { return };
         let unchanged =
             before.zip(after).is_some_and(|(a, b)| a.text == b.text && a.note == b.note && a.kind == b.kind && a.image == b.image);

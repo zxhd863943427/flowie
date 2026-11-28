@@ -304,7 +304,11 @@ impl Heights {
         let Some(db) = db else { return Self::default() };
         let mut disk = DiskLayoutCache::beside(db);
         let fonts = PredictionFonts::new(window.text_style().font(), window.scale_factor().to_bits(), window);
+        let start = std::env::var_os("FLOWIE_LAYOUT_TIMING").map(|_| std::time::Instant::now());
         let (layouts, complete) = MemoryLayouts::load(&disk.path, fonts.signature, tree).unwrap_or_default();
+        if let Some(start) = start {
+            eprintln!("layout preload={:?}", start.elapsed());
+        }
         if complete {
             disk.font = Some(fonts.signature);
         }
@@ -414,7 +418,11 @@ impl Outline {
             stale_bounds = true;
         }
         if self.heights.page.dirty {
+            let start = std::env::var_os("FLOWIE_LAYOUT_TIMING").map(|_| std::time::Instant::now());
             self.rebuild_heights(layout, empty_hint, window);
+            if let Some(start) = start {
+                eprintln!("height rebuild={:?}", start.elapsed());
+            }
         }
         if !stale_bounds {
             self.measure_drawn_items();

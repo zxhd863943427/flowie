@@ -46,9 +46,11 @@ impl Workspace {
     where
         F: Fn(Option<String>) + Send + 'static,
     {
+        let start = std::env::var_os("FLOWIE_LAYOUT_TIMING").map(|_| std::time::Instant::now());
         let conn = store::open(db)?;
         let ((nodes, meta), imports, blobs, prefs) =
             (store::load(&conn)?, store::load_imports(&conn)?, store::load_blobs(&conn)?, store::load_prefs(&conn)?);
+        let loaded = start.map(|s| s.elapsed());
         collect_images(db);
         let writer = Writer::spawn_with_error_hook(conn, on_save_status);
         let mut ws = Workspace {
@@ -61,6 +63,9 @@ impl Workspace {
             prefs: prefs.into_iter().collect(),
         };
         ws.purge_expired();
+        if let (Some(start), Some(loaded)) = (start, loaded) {
+            eprintln!("workspace load={loaded:?} build/purge={:?}", start.elapsed() - loaded);
+        }
         Ok((ws, meta))
     }
 

@@ -37,6 +37,31 @@ pub fn flatten_mapped(tree: &Tree, root: NodeId, opts: &ViewOptions) -> (Vec<Row
             walk(tree, root, 0, &mut rows, &mut map, &|id| keep.contains(&id), true);
         }
         _ => {
+            if !opts.hide_completed && !root.is_virtual() && !tree.has_mirrors() {
+                // Keep one iterator per depth even when a node has thousands of siblings.
+                let mut levels = vec![tree.children(root).iter()];
+                loop {
+                    let depth = levels.len() - 1;
+                    match levels[depth].next() {
+                        Some(&id) => {
+                            let node = tree.node(id);
+                            rows.push(Row { id, depth: depth as u16 });
+                            if !node.collapsed {
+                                let children = tree.children(id);
+                                if !children.is_empty() {
+                                    levels.push(children.iter());
+                                }
+                            }
+                        }
+                        None => {
+                            levels.pop();
+                            if levels.is_empty() {
+                                return (rows, map);
+                            }
+                        }
+                    }
+                }
+            }
             let hide = opts.hide_completed;
             walk(tree, root, 0, &mut rows, &mut map, &|id| !(hide && tree.node(tree.source(id)).completed), false);
         }

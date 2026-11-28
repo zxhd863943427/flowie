@@ -13,6 +13,9 @@ const MAX_ANIMATED_ROWS: usize = 150;
 /// `Outline::row_height_hint`).
 const BULK_ROWS: usize = 200;
 
+/// Amortize a workspace-wide index only for large navigable outlines.
+const PREORDER_THRESHOLD: usize = 4096;
+
 /// Maximum rows sampled when estimating GPUI's uniform fallback height.
 const HINT_SAMPLE: usize = 64;
 use crate::ui::anim::{self, Channel};
@@ -25,6 +28,74 @@ fn sample_indices(len: usize, max_samples: usize) -> impl Iterator<Item = usize>
 
 pub(super) fn outline_list() -> ListState {
     ListState::new(0, ListAlignment::Top, px(600.))
+}
+
+/// Visible preorder shared by ordinary zoom views of the same document revision.
+pub(super) struct Preorder {
+    revision: u64,
+    rows: Vec<Row>,
+    mirrors: Vec<usize>,
+    segments: std::collections::HashMap<NodeId, std::ops::Range<usize>>,
+    positions: std::collections::HashMap<NodeId, usize>,
+}
+
+impl Preorder {
+    fn new(tree: &flowie_core::Tree) -> Self {
+        let mut rows = Vec::with_capacity(tree.len());
+        let mut mirrors = Vec::new();
+        let mut segments = std::collections::HashMap::new();
+        let mut pending = vec![ROOT];
+        while let Some(root) = pending.pop() {
+            let start = rows.len();
+            let mut levels = vec![tree.children(root).iter()];
+            while !levels.is_empty() {
+                let depth = levels.len() - 1;
+                let Some(&id) = levels[depth].next() else {
+                    levels.pop();
+                    continue;
+                };
+                let node = tree.node(id);
+                if node.mirror != ROOT {
+                    mirrors.push(rows.len());
+                }
+                rows.push(Row { id, depth: depth as u16 });
+                let children = tree.children(id);
+                if !children.is_empty() {
+                    if node.collapsed {
+                        pending.push(id);
+                    } else {
+                        levels.push(children.iter());
+                    }
+                }
+            }
+            segments.insert(root, start..rows.len());
+        }
+        let positions = rows.iter().enumerate().map(|(i, row)| (row.id, i)).collect();
+        Self { revision: tree.outline_revision(), rows, mirrors, segments, positions }
+    }
+
+    fn page(&self, root: NodeId) -> Option<(usize, Vec<Row>)> {
+        let (range, base) = if let Some(range) = self.segments.get(&root) {
+            (range.clone(), 0)
+        } else {
+            let index = *self.positions.get(&root)?;
+            let depth = self.rows[index].depth;
+            let start = index + 1;
+            let len = self.rows[start..].iter().take_while(|row| row.depth > depth).count();
+            (start..start + len, u32::from(depth) + 1)
+        };
+        let first = self.mirrors.partition_point(|&i| i < range.start);
+        if self.mirrors.get(first).is_some_and(|&i| i < range.end) {
+            return None;
+        }
+        let mut rows = self.rows[range.clone()].to_vec();
+        if base != 0 {
+            for row in &mut rows {
+                row.depth = (u32::from(row.depth) - base) as u16;
+            }
+        }
+        Some((range.start, rows))
+    }
 }
 
 impl Outline {
@@ -45,10 +116,33 @@ impl Outline {
             self.zoom = ROOT;
             reset_list = true;
         }
+        let start = std::env::var_os("FLOWIE_LAYOUT_TIMING").map(|_| std::time::Instant::now());
         let opts = self.view_options();
         self.highlight_terms = opts.query.as_ref().map(|q| q.highlight_terms()).unwrap_or_default();
-        let (new_rows, virtuals) = flowie_core::flatten_mapped(&self.ws.tree, self.zoom, &opts);
-        self.ws.tree.add_virtuals(virtuals);
+        let tree = &self.ws.tree;
+        if self.preorder.as_ref().is_some_and(|index| index.revision != tree.outline_revision()) {
+            self.preorder = None;
+        }
+        let ordinary = !opts.hide_completed
+            && opts.query.as_ref().is_none_or(|q| q.is_empty())
+            && !self.zoom.is_virtual()
+            && (self.zoom == ROOT || tree.node(self.zoom).mirror == ROOT);
+        // Build only after encountering a wide outline or navigating away from a large view.
+        if ordinary
+            && self.preorder.is_none()
+            && (tree.children(self.zoom).len() >= PREORDER_THRESHOLD || (reset_list && self.rows.len() >= PREORDER_THRESHOLD))
+        {
+            self.preorder = Some(Preorder::new(tree));
+        }
+        self.preorder_start = None;
+        let new_rows = if let Some((start, rows)) = self.preorder.as_ref().filter(|_| ordinary).and_then(|index| index.page(self.zoom)) {
+            self.preorder_start = Some(start);
+            rows
+        } else {
+            let (rows, virtuals) = flowie_core::flatten_mapped(tree, self.zoom, &opts);
+            self.ws.tree.add_virtuals(virtuals);
+            rows
+        };
         // Rows growing in or shrinking out are each drawn every frame until done, so
         // folding a big subtree (or expand all) would animate thousands at once and
         // stutter: past a screenful or so, rows come and go at once instead.
@@ -83,9 +177,16 @@ impl Outline {
         } else {
             new_rows.iter().map(|&row| DisplayRow { row, leaving: false }).collect()
         };
-        self.row_pos = new_rows.iter().enumerate().map(|(ix, r)| (r.id, ix)).collect();
+        self.row_pos.clear();
+        if self.preorder_start.is_none() {
+            self.row_pos.extend(new_rows.iter().enumerate().map(|(ix, r)| (r.id, ix)));
+        }
         self.rows = new_rows;
+        let rows_ready = start.map(|s| s.elapsed());
         self.set_display(&old_display, new_display, reset_list);
+        if let (Some(start), Some(rows)) = (start, rows_ready) {
+            eprintln!("outline rows={} flatten/index={rows:?} list={:?}", self.rows.len(), start.elapsed() - rows);
+        }
     }
 
     /// Install a new display list: index it, then splice or reset the list view.
@@ -144,14 +245,13 @@ impl Outline {
         // With the header at the top, the rows below it can change freely.
         let Some(top) = top else { return };
         // Keep the row that was at the top where it was, by identity.
-        if let Some(ix) = anchor.and_then(|id| self.display_positions().get(&id).copied()) {
+        if let Some(ix) = anchor.and_then(|id| self.display_position(id)) {
             self.list.scroll_to(gpui::ListOffset { item_ix: ix + HEAD, offset_in_item: scroll_top.offset_in_item });
         } else if !old.is_empty() && top == old.len() {
             self.list.scroll_to(gpui::ListOffset { item_ix: new.len() + HEAD, offset_in_item: scroll_top.offset_in_item });
         } else if let Some(row) = old.get(top) {
-            let positions = self.display_positions();
-            let ancestor = old[..top].iter().rev().filter(|d| d.row.depth < row.row.depth).find_map(|d| positions.get(&d.row.id).copied());
-            let neighbor = || old[top..].iter().chain(old[..top].iter().rev()).find_map(|d| positions.get(&d.row.id).copied());
+            let ancestor = old[..top].iter().rev().filter(|d| d.row.depth < row.row.depth).find_map(|d| self.display_position(d.row.id));
+            let neighbor = || old[top..].iter().chain(old[..top].iter().rev()).find_map(|d| self.display_position(d.row.id));
             let item_ix = ancestor.or_else(neighbor).map_or(0, |ix| ix + HEAD);
             self.list.scroll_to(gpui::ListOffset { item_ix, offset_in_item: px(0.) });
         }
@@ -229,18 +329,22 @@ impl Outline {
     }
 
     pub fn row_index(&self, id: NodeId) -> Option<usize> {
+        if let Some(start) = self.preorder_start {
+            let index = self.preorder.as_ref()?.positions.get(&id)?.checked_sub(start)?;
+            return (index < self.rows.len()).then_some(index);
+        }
         self.row_pos.get(&id).copied()
     }
 
     pub fn display_index(&self, id: NodeId) -> Option<usize> {
-        self.display_positions().get(&id).copied().filter(|&ix| !self.display[ix].leaving)
+        self.display_position(id).filter(|&ix| !self.display[ix].leaving)
     }
 
-    fn display_positions(&self) -> &std::collections::HashMap<NodeId, usize> {
+    fn display_position(&self, id: NodeId) -> Option<usize> {
         if self.display_pos.is_empty() {
-            &self.row_pos
+            self.row_index(id)
         } else {
-            &self.display_pos
+            self.display_pos.get(&id).copied()
         }
     }
 
@@ -308,6 +412,69 @@ impl Outline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preorder_pages_match_nested_folds_and_local_row_positions() {
+        let mut tree = flowie_core::Tree::new();
+        let a = tree.create_at(ROOT, 0, "a");
+        let b = tree.create_at(a, 0, "b");
+        let c = tree.create_at(b, 0, "c");
+        let d = tree.create_at(c, 0, "d");
+        let sibling = tree.create_at(ROOT, 1, "sibling");
+        tree.set_collapsed(a, true);
+        tree.set_collapsed(c, true);
+        let index = Preorder::new(&tree);
+        tree.set_text(c, "edited");
+        assert_eq!(index.revision, tree.outline_revision());
+        for root in [ROOT, a, b, c, d, sibling] {
+            let (start, rows) = index.page(root).unwrap();
+            assert_eq!(rows, flowie_core::flatten(&tree, root, &Default::default()));
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!(index.positions[&row.id] - start, i);
+            }
+        }
+        tree.set_collapsed(c, false);
+        assert_ne!(index.revision, tree.outline_revision());
+    }
+
+    #[test]
+    fn mirror_falls_back_only_in_views_that_display_it() {
+        let mut tree = flowie_core::Tree::new();
+        let a = tree.create_at(ROOT, 0, "a");
+        let b = tree.create_at(ROOT, 1, "b");
+        tree.create_at(b, 0, "child");
+        tree.create_mirror(b, a, 0).unwrap();
+        tree.set_collapsed(a, true);
+        let index = Preorder::new(&tree);
+        assert!(index.page(a).is_none());
+        for root in [ROOT, b] {
+            assert_eq!(index.page(root).unwrap().1, flowie_core::flatten(&tree, root, &Default::default()));
+        }
+    }
+
+    #[test]
+    #[ignore = "local database benchmark"]
+    fn profile_preorder() {
+        let path = std::env::var("FLOWIE_BENCH_DB").unwrap();
+        let c = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let (nodes, _) = flowie_core::store::load(&c).unwrap();
+        let tree = flowie_core::Tree::from_nodes(nodes);
+        let root = tree.records().max_by_key(|n| tree.children(n.id).len()).unwrap().id;
+        let start = std::time::Instant::now();
+        let index = Preorder::new(&tree);
+        println!("build {:?}", start.elapsed());
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            let old = flowie_core::flatten(&tree, root, &Default::default());
+            let positions: std::collections::HashMap<_, _> = old.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+            std::hint::black_box(&positions);
+            let t = start.elapsed();
+            let start = std::time::Instant::now();
+            let (_, new) = index.page(root).unwrap();
+            println!("{} old {:?}, new {:?}", new.len(), t, start.elapsed());
+            assert_eq!(new, old);
+        }
+    }
 
     #[test]
     fn sample_indices_is_bounded_and_spread() {

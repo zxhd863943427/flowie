@@ -260,8 +260,9 @@ pub struct Outline {
     /// Selectable read-only labels, keyed by name.
     pub labels: std::collections::HashMap<&'static str, gpui::Entity<crate::text::selectable::SelectableText>>,
     pub toast: Option<(String, Tween)>,
-    /// Row / display positions by id, rebuilt whenever `rows` / `display`
-    /// change, so per-row lookups during render are O(1).
+    /// Shared structural order and the active view's offset when it uses that order.
+    preorder: Option<display::Preorder>,
+    preorder_start: Option<usize>,
     row_pos: std::collections::HashMap<NodeId, usize>,
     display_pos: std::collections::HashMap<NodeId, usize>,
     /// The one floating popover (references, hidden path levels).
@@ -364,6 +365,8 @@ impl Outline {
             calendar: None,
             device_id: meta.iter().find(|(k, _)| k == "device").map(|(_, v)| v.clone()).unwrap_or_default(),
             toast: None,
+            preorder: None,
+            preorder_start: None,
             row_pos: Default::default(),
             display_pos: Default::default(),
             popover: Default::default(),
