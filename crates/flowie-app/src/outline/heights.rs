@@ -30,6 +30,7 @@ use super::height_cache::{
     body_font, glyph_advance, wrapped_lines, CachedRow, DiskLayoutCache, Glyphs, HeightLayout, LayoutInput, LayoutUpdate, LayoutWriter,
     MemoryLayouts, BATCH,
 };
+use super::navigation::ZoomPlacement;
 use super::{row_metrics, Outline, HEAD, INDENT, PAD_X};
 use crate::ui::anim::Channel;
 
@@ -119,6 +120,16 @@ pub struct HeightMap {
 }
 
 impl HeightMap {
+    /// Backtrack just far enough to put the target at its requested viewport coordinate.
+    fn anchor_before(&self, mut ix: usize, top: Pixels) -> ListOffset {
+        let mut remaining = f64::from(f32::from(top));
+        while ix > 0 && remaining > 0. {
+            ix -= 1;
+            remaining -= self.sums.get(ix);
+        }
+        ListOffset { item_ix: ix, offset_in_item: px((-remaining).max(0.) as f32) }
+    }
+
     fn reset(&mut self, values: Vec<f64>) {
         self.sums = Fenwick::new(values);
         self.pending.clear();
@@ -348,6 +359,15 @@ impl Heights {
     /// What the scrollbar shows and moves: the list, placed by this map.
     pub fn scroll_model(&self, list: &ListState) -> Rc<dyn crate::ui::scrollbar::ScrollModel> {
         Rc::new(MappedScroll { list: list.clone(), map: self.page.map.clone() })
+    }
+
+    pub(super) fn anchor_for_zoom(&self, ix: usize, view: Pixels, placement: &ZoomPlacement) -> Option<ListOffset> {
+        let map = self.page.map.borrow();
+        if self.page.dirty || ix >= map.sums.len() {
+            return None;
+        }
+        let top = placement.desired_top(view, px(map.sums.get(ix) as f32));
+        Some(map.anchor_before(ix, top))
     }
 }
 
@@ -714,6 +734,19 @@ fn predict_row_height<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_anchor_walks_back_from_target() {
+        let mut map = HeightMap::default();
+        map.reset(vec![50., 240., 100., 80.]);
+        assert_eq!(map.anchor_before(3, px(300.)), ListOffset { item_ix: 1, offset_in_item: px(40.) });
+        assert_eq!(map.anchor_before(3, px(100.)), ListOffset { item_ix: 2, offset_in_item: px(0.) });
+        assert_eq!(map.anchor_before(3, px(500.)), ListOffset { item_ix: 0, offset_in_item: px(0.) });
+        assert_eq!(map.anchor_before(3, px(-10.)), ListOffset { item_ix: 3, offset_in_item: px(10.) });
+        let centered = ZoomPlacement { target: ROOT, top: None, corrections: 0 };
+        assert_eq!(centered.desired_top(px(680.), px(80.)), px(300.));
+        assert_eq!(centered.desired_top(px(100.), px(120.)), px(-10.));
+    }
 
     #[test]
     fn fenwick_sums_finds_and_updates() {

@@ -418,6 +418,7 @@ impl Render for Outline {
             self.wheel.step(&self.list);
             self.watch_title_scroll(cx);
             self.update_heights(window);
+            self.place_zoom_target(window, cx);
             let wheel_target = cx.entity();
             div()
                 .relative()
@@ -761,7 +762,6 @@ impl Render for Outline {
                     .flex()
                     .flex_col()
                     .opacity(zoom_p)
-                    .mt(px((1.0 - zoom_p) * 14.0))
                     .child(div().flex_1().min_h_0().child(body))
                     .when(!overlay, |page| page.on_drop(cx.listener(|this, drag: &DragNode, _, cx| this.perform_drop(drag.id, cx)))),
             )

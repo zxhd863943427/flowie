@@ -22,6 +22,18 @@ pub(super) struct PageScroll {
     offset: Pixels,
 }
 
+pub(super) struct ZoomPlacement {
+    pub target: NodeId,
+    pub top: Option<Pixels>,
+    pub corrections: u8,
+}
+
+impl ZoomPlacement {
+    pub fn desired_top(&self, viewport: Pixels, height: Pixels) -> Pixels {
+        self.top.unwrap_or((viewport - height) / 2.).max(px(1.) - height.max(px(1.))).min((viewport - px(1.)).max(px(0.)))
+    }
+}
+
 impl PageScroll {
     pub(super) fn encode(self, zoom: NodeId) -> String {
         format!("{zoom}:{}:{}", self.top_row, f32::from(self.offset))
@@ -134,9 +146,24 @@ impl Outline {
     }
 
     fn show_page(&mut self, id: NodeId, query: Option<String>, cx: &mut Context<Self>) {
+        let came_from = self.zoom;
+        let returning = id != came_from && self.ws.tree.is_ancestor(id, came_from);
+        let query_is_zoom = query.is_none();
+        let target_top = self.zoom_positions.get(&came_from).copied();
+        self.zoom_placement = None;
+        if query_is_zoom && id != came_from {
+            self.zoom_positions.retain(|&node, _| if node == id { returning } else { self.ws.tree.is_ancestor(node, id) });
+            if !returning && !self.is_auxiliary_page_open() && self.row_on_screen(id) {
+                let view = self.list.viewport_bounds();
+                if let Some(bounds) = self.display_index(id).and_then(|ix| self.list.bounds_for_item(ix + HEAD)) {
+                    self.zoom_positions.insert(id, bounds.top() - view.top());
+                }
+            }
+        } else if !query_is_zoom {
+            self.zoom_positions.clear();
+        }
         self.popover.close();
         self.remember_scroll();
-        let came_from = self.zoom;
         self.heights.end_drag();
         if let Some(query) = query {
             self.query = query;
@@ -154,9 +181,11 @@ impl Outline {
         self.refresh_reset();
         self.zoom_tween = Some(Tween::new(anim::ZOOM));
         self.set_meta("zoom", &id.to_string());
-        let top = self.restore_scroll();
+        let returning_row = returning && self.row_index(came_from).is_some();
+        let place_target = query_is_zoom && returning_row;
+        let top = if place_target { None } else { self.restore_scroll() };
         // Put the caret somewhere sensible: on the node we came out of, or the top row.
-        let target = if self.ws.tree.is_ancestor(id, came_from) && self.row_index(came_from).is_some() {
+        let target = if returning_row {
             Some(came_from)
         } else {
             top.filter(|&t| self.row_index(t).is_some()).or_else(|| self.rows.first().map(|r| r.id))
@@ -165,7 +194,9 @@ impl Outline {
             Some(t) => {
                 let len = self.ws.tree.node(t).text.len();
                 self.edit = Some(Edit::new(Target::Text(t), len));
-                if top != Some(t) {
+                if place_target {
+                    self.zoom_placement = Some(ZoomPlacement { target: t, top: target_top, corrections: 0 });
+                } else if top != Some(t) {
                     if self.list.viewport_bounds().size.height > Pixels::ZERO {
                         self.reveal(t);
                     } else {
@@ -181,6 +212,51 @@ impl Outline {
             None => self.edit = None,
         }
         cx.notify();
+    }
+
+    pub(super) fn place_zoom_target(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(placement) = &self.zoom_placement else { return };
+        let Some(ix) = self.display_index(placement.target).map(|ix| ix + HEAD) else {
+            self.zoom_placement = None;
+            return;
+        };
+        let viewport = self.list.viewport_bounds().size.height;
+        if viewport <= Pixels::ZERO {
+            return;
+        }
+        if placement.corrections == 0 {
+            let Some(anchor) = self.heights.anchor_for_zoom(ix, viewport, placement) else { return };
+            self.list.scroll_to(anchor);
+        }
+
+        let outline = cx.weak_entity();
+        window.defer(cx, move |_, cx| {
+            let _ = outline.update(cx, |o, cx| o.check_zoom_placement(ix, cx));
+        });
+    }
+
+    fn check_zoom_placement(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(mut placement) = self.zoom_placement.take() else { return };
+        if placement.corrections >= 4 || self.display_index(placement.target).map(|row| row + HEAD) != Some(ix) {
+            return;
+        }
+        let previous = self.list.logical_scroll_top();
+        let view = self.list.viewport_bounds();
+        if let Some(bounds) = self.list.bounds_for_item(ix) {
+            let delta = bounds.top() - view.top() - placement.desired_top(view.size.height, bounds.size.height);
+            if delta.abs() <= px(1.) {
+                return;
+            }
+            self.list.scroll_by(delta);
+        } else {
+            // Get the target measured even if unusually inaccurate predictions put it beyond overdraw.
+            self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: Pixels::ZERO });
+        }
+        if self.list.logical_scroll_top() != previous {
+            placement.corrections += 1;
+            self.zoom_placement = Some(placement);
+            cx.notify();
+        }
     }
 
     pub fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
