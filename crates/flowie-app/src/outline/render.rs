@@ -416,10 +416,14 @@ impl Render for Outline {
         } else {
             // A popover sits at fixed window coordinates: scrolling the page
             // under it closes it.
-            self.wheel.step(&self.list);
+            {
+                let map = self.heights.map_ref();
+                self.wheel.step(&self.list, &map);
+            }
             self.watch_title_scroll(cx);
             self.update_heights(window);
             self.schedule_layout_cache(window, cx);
+            self.place_zoom_target(window, cx);
             let wheel_target = cx.entity();
             div()
                 .relative()
@@ -439,6 +443,7 @@ impl Render for Outline {
                                         if !this.config.smooth_scroll {
                                             return false;
                                         }
+                                        this.zoom_placement = None;
                                         this.wheel.push(-dy);
                                         this.popover.close();
                                         this.close_menu();
@@ -462,6 +467,7 @@ impl Render for Outline {
                         .id("outline-scroll")
                         .size_full()
                         .on_scroll(cx.listener(|this, _, _, cx| {
+                            this.zoom_placement = None;
                             if this.popover.close() | this.close_menu() | this.close_app_menu() {
                                 cx.notify();
                             }
@@ -762,7 +768,6 @@ impl Render for Outline {
                     .flex()
                     .flex_col()
                     .opacity(zoom_p)
-                    .mt(px((1.0 - zoom_p) * 14.0))
                     .child(div().flex_1().min_h_0().child(body))
                     .when(!overlay, |page| page.on_drop(cx.listener(|this, drag: &DragNode, _, cx| this.perform_drop(drag.id, cx)))),
             )

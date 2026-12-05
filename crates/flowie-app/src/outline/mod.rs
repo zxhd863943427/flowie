@@ -30,7 +30,7 @@ use crate::ui::{
     theme::Theme,
 };
 
-use navigation::{PageLocation, PageScroll, WheelScroll};
+use navigation::{PageLocation, PageScroll, WheelScroll, ZoomPlacement};
 use structure::DropTarget;
 
 pub(crate) use render::TITLE_SIZE;
@@ -209,6 +209,8 @@ pub struct Outline {
     forward_pages: Vec<PageLocation>,
     /// Scroll position of each page opened this session, so reopening a node returns to it.
     page_scrolls: std::collections::HashMap<NodeId, PageScroll>,
+    zoom_positions: std::collections::HashMap<NodeId, Pixels>,
+    zoom_placement: Option<ZoomPlacement>,
     /// The window's size and place, saved on quit (see `window_place`).
     window_place: Option<crate::app::window_place::Place>,
     pub hide_completed: bool,
@@ -334,6 +336,8 @@ impl Outline {
             back_pages: Vec::new(),
             forward_pages: Vec::new(),
             page_scrolls,
+            zoom_positions: Default::default(),
+            zoom_placement: None,
             window_place: None,
             hide_completed,
             query: String::new(),

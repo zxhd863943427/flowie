@@ -134,6 +134,16 @@ pub struct HeightMap {
 }
 
 impl HeightMap {
+    /// Backtrack just far enough to put the target at its requested viewport coordinate.
+    fn anchor_before(&self, mut ix: usize, top: Pixels) -> ListOffset {
+        let mut remaining = f64::from(f32::from(top));
+        while ix > 0 && remaining > 0. {
+            ix -= 1;
+            remaining -= self.get(ix);
+        }
+        ListOffset { item_ix: ix, offset_in_item: px((-remaining).max(0.) as f32) }
+    }
+
     pub fn with_rows(rows: Rc<RefCell<RowTree>>) -> Self {
         Self { header: 0.0, footer: 0.0, has_edges: false, rows, frozen: false, pending: Vec::new() }
     }
@@ -853,6 +863,15 @@ impl Heights {
         self.dirty = true;
     }
 
+    pub(super) fn anchor_for_zoom(&self, ix: usize, view: Pixels, placement: &super::navigation::ZoomPlacement) -> Option<ListOffset> {
+        let map = self.map.borrow();
+        if self.dirty || ix >= map.len() {
+            return None;
+        }
+        let top = placement.desired_top(view, px(map.get(ix) as f32));
+        Some(map.anchor_before(ix, top))
+    }
+
     pub fn mark_dirty(&mut self, id: NodeId) {
         if self.dirty {
             return;
@@ -931,6 +950,10 @@ impl Heights {
             self.measured.retain(|id, _| if id.is_virtual() { row_tree.contains_live(*id) } else { tree.contains(*id) });
         }
         self.slab.maybe_compact(row_tree);
+    }
+
+    pub(super) fn map_ref(&self) -> std::cell::Ref<'_, HeightMap> {
+        self.map.borrow()
     }
 
     /// Cached measured height for `id` if it was drawn at `depth` (and column matches).
@@ -1995,6 +2018,23 @@ mod tests {
         let mut after_lines = Vec::new();
         rt.for_each_display(|_, e| after_lines.push(eval_text_wrap_readonly(e.layout.unwrap().text, 240.0, &slab).unwrap()));
         assert_eq!(before_lines, after_lines);
+    }
+
+    #[test]
+    fn height_map_anchor_before_places_target_at_desired_top() {
+        let mut hm = HeightMap::default();
+        // header=20, rows=[30, 40, 50, 60], footer=40
+        hm.reset(vec![20., 30., 40., 50., 60., 40.]);
+        // Item 3 is row index 2 (height 50); prefix before it is 20+30+40=90.
+        // Desired top = 40 -> backtrack past item 2 (height 40, remaining=0) -> item_ix=2, offset=0.
+        let a1 = hm.anchor_before(3, px(40.));
+        assert_eq!((a1.item_ix, f32::from(a1.offset_in_item)), (2, 0.));
+        // Desired top = 55 -> backtrack item 2 (rem=15) then item 1 (30, rem=-15) -> item_ix=1, offset=15.
+        let a2 = hm.anchor_before(3, px(55.));
+        assert_eq!((a2.item_ix, f32::from(a2.offset_in_item)), (1, 15.));
+        // Clamped past top -> item_ix=0, offset=0.
+        let a3 = hm.anchor_before(3, px(500.));
+        assert_eq!((a3.item_ix, f32::from(a3.offset_in_item)), (0, 0.));
     }
 
     #[test]

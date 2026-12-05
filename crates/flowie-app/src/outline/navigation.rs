@@ -22,6 +22,18 @@ pub(super) struct PageScroll {
     offset: Pixels,
 }
 
+pub(super) struct ZoomPlacement {
+    pub target: NodeId,
+    pub top: Option<Pixels>,
+    pub corrections: u8,
+}
+
+impl ZoomPlacement {
+    pub fn desired_top(&self, viewport: Pixels, height: Pixels) -> Pixels {
+        self.top.unwrap_or((viewport - height) / 2.).max(px(1.) - height.max(px(1.))).min((viewport - px(1.)).max(px(0.)))
+    }
+}
+
 impl PageScroll {
     pub(super) fn encode(self, zoom: NodeId) -> String {
         format!("{zoom}:{}:{}", self.top_row, f32::from(self.offset))
@@ -134,9 +146,25 @@ impl Outline {
     }
 
     fn show_page(&mut self, id: NodeId, cx: &mut Context<Self>) {
+        let came_from = self.zoom;
+        let returning = id != came_from && self.ws.tree.is_ancestor(id, came_from);
+        let target_top = self.zoom_positions.get(&came_from).copied();
+        self.zoom_placement = None;
+        if id != came_from {
+            self.zoom_positions.retain(|&node, _| if node == id { returning } else { self.ws.tree.is_ancestor(node, id) });
+            if !returning && !self.is_auxiliary_page_open() && self.row_on_screen(id) {
+                let view = self.list.viewport_bounds();
+                if let Some(bounds) = self.display_index(id).and_then(|ix| self.list.bounds_for_item(ix + HEAD)) {
+                    self.zoom_positions.insert(id, bounds.top() - view.top());
+                }
+            }
+        }
         self.popover.close();
         self.remember_scroll();
-        let came_from = self.zoom;
+        self.heights.end_drag();
+        self.wheel = WheelScroll::default();
+        self.title_settle = None;
+        self.follow_edit = 0;
         self.zoom = id;
         self.see_around(id);
         // Going anywhere closes What's New (and Trash) without putting the caret back.
@@ -147,9 +175,11 @@ impl Outline {
         self.refresh_reset();
         self.zoom_tween = Some(Tween::new(anim::ZOOM));
         self.set_meta("zoom", &id.to_string());
-        let top = self.restore_scroll();
+        let returning_row = returning && self.row_index(came_from).is_some();
+        let place_target = self.query.is_empty() && returning_row;
+        let top = if place_target { None } else { self.restore_scroll() };
         // Put the caret somewhere sensible: on the node we came out of, or the top row.
-        let target = if self.ws.tree.is_ancestor(id, came_from) && self.row_index(came_from).is_some() {
+        let target = if returning_row {
             Some(came_from)
         } else {
             top.filter(|&t| self.row_index(t).is_some()).or_else(|| self.first_row().map(|r| r.id))
@@ -158,7 +188,15 @@ impl Outline {
             Some(t) => {
                 let len = self.ws.tree.node(t).text.len();
                 self.edit = Some(Edit::new(Target::Text(t), len));
-                self.reveal(t);
+                if place_target {
+                    self.zoom_placement = Some(ZoomPlacement { target: t, top: target_top, corrections: 0 });
+                } else if top != Some(t) {
+                    if self.list.viewport_bounds().size.height > Pixels::ZERO {
+                        self.reveal(t);
+                    } else {
+                        self.follow_edit = 3;
+                    }
+                }
             }
             None if id != ROOT => {
                 let len = self.ws.tree.node(id).text.len();
@@ -167,6 +205,51 @@ impl Outline {
             None => self.edit = None,
         }
         cx.notify();
+    }
+
+    pub(super) fn place_zoom_target(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(placement) = &self.zoom_placement else { return };
+        let Some(ix) = self.display_index(placement.target).map(|ix| ix + HEAD) else {
+            self.zoom_placement = None;
+            return;
+        };
+        let viewport = self.list.viewport_bounds().size.height;
+        if viewport <= Pixels::ZERO {
+            return;
+        }
+        if placement.corrections == 0 {
+            let Some(anchor) = self.heights.anchor_for_zoom(ix, viewport, placement) else { return };
+            self.list.scroll_to(anchor);
+        }
+
+        let outline = cx.weak_entity();
+        window.defer(cx, move |_, cx| {
+            let _ = outline.update(cx, |o, cx| o.check_zoom_placement(ix, cx));
+        });
+    }
+
+    fn check_zoom_placement(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(mut placement) = self.zoom_placement.take() else { return };
+        if placement.corrections >= 4 || self.display_index(placement.target).map(|row| row + HEAD) != Some(ix) {
+            return;
+        }
+        let previous = self.list.logical_scroll_top();
+        let view = self.list.viewport_bounds();
+        if let Some(bounds) = self.list.bounds_for_item(ix) {
+            let delta = bounds.top() - view.top() - placement.desired_top(view.size.height, bounds.size.height);
+            if delta.abs() <= px(1.) {
+                return;
+            }
+            self.list.scroll_by(delta);
+        } else {
+            // Get the target measured even if unusually inaccurate predictions put it beyond overdraw.
+            self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: Pixels::ZERO });
+        }
+        if self.list.logical_scroll_top() != previous {
+            placement.corrections += 1;
+            self.zoom_placement = Some(placement);
+            cx.notify();
+        }
     }
 
     pub fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
@@ -415,6 +498,7 @@ impl Outline {
 impl Outline {
     /// Show the top of the page (its title).
     pub fn scroll_to_top(&mut self, _: &ScrollToTop, _: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_placement = None;
         self.wheel.stop();
         self.follow_edit = 0;
         self.list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: Pixels::ZERO });
@@ -424,6 +508,7 @@ impl Outline {
     /// Show the end of the page. The list lays out back from its last row, so
     /// this lands at the very end however tall the rows not drawn yet turn out.
     pub fn scroll_to_bottom(&mut self, _: &ScrollToBottom, _: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_placement = None;
         self.wheel.stop();
         self.follow_edit = 0;
         self.list.scroll_to_end();
@@ -468,26 +553,102 @@ impl WheelScroll {
         self.pending += distance;
     }
 
-    /// Scrolls `list` by this frame's share, stopping at either end.
-    pub fn step(&mut self, list: &ListState) {
+    /// Scrolls `list` by this frame's share in `f64` using `HeightMap` so large
+    /// scroll offsets (~26M px) never lose sub-pixel wheel steps to `f32` rounding.
+    pub fn step(&mut self, list: &ListState, map: &super::heights::HeightMap) {
         if !self.running() {
+            return;
+        }
+        let view = f64::from(f32::from(list.viewport_bounds().size.height));
+        if map.is_empty() || view <= 0.0 {
             return;
         }
         let now = std::time::Instant::now();
         let dt = self.last_frame.map_or(1. / 60., |t| now.duration_since(t).as_secs_f32()).min(0.05);
         self.last_frame = Some(now);
-        let mut step = self.pending * (1. - (-dt / Self::TAU).exp());
-        if (self.pending - step).abs() < px(0.5) {
-            step = self.pending;
+        self.step_with_dt(list, map, dt, view);
+    }
+
+    fn step_with_dt(&mut self, list: &ListState, map: &super::heights::HeightMap, dt: f32, view: f64) -> f64 {
+        let mut step = f64::from(f32::from(self.pending)) * (1. - f64::from((-dt / Self::TAU).exp()));
+        if (f64::from(f32::from(self.pending)) - step).abs() < 0.5 {
+            step = f64::from(f32::from(self.pending));
         }
-        let top = -list.scroll_px_offset_for_scrollbar().y;
-        list.set_offset_from_scrollbar(gpui::point(Pixels::ZERO, -(top + step)));
-        let moved = -list.scroll_px_offset_for_scrollbar().y - top;
+        let max_top = (map.total() - view).max(0.0);
+        let cur = list.logical_scroll_top();
+        let top = (map.prefix(cur.item_ix) + f64::from(f32::from(cur.offset_in_item))).clamp(0.0, max_top);
+        let target = (top + step).clamp(0.0, max_top);
+        let moved = target - top;
+        if target >= max_top - 0.5 && step > 0.0 && max_top > 0.0 {
+            list.scroll_to_end();
+        } else {
+            let (item_ix, into) = map.find(target);
+            list.scroll_to(gpui::ListOffset { item_ix, offset_in_item: px(into as f32) });
+        }
         // Short of the step means an end was reached: nothing more to scroll that way.
-        if (moved - step).abs() > px(0.5) {
+        if (moved - step).abs() > 0.5 {
             self.pending = Pixels::ZERO;
         } else {
-            self.pending -= step;
+            self.pending -= px(step as f32);
         }
+        moved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_placement_clamps_and_centers_when_no_prior_top() {
+        let centered = ZoomPlacement { target: ROOT, top: None, corrections: 0 };
+        assert_eq!(centered.desired_top(px(800.), px(40.)), px(380.));
+        assert_eq!(centered.desired_top(px(20.), px(40.)), px(-10.));
+
+        let saved = ZoomPlacement { target: ROOT, top: Some(px(120.)), corrections: 0 };
+        assert_eq!(saved.desired_top(px(800.), px(40.)), px(120.));
+
+        // Clamp off-screen top so at least 1 px of target row remains inside viewport.
+        let above = ZoomPlacement { target: ROOT, top: Some(px(-50.)), corrections: 0 };
+        assert_eq!(above.desired_top(px(800.), px(30.)), px(-29.));
+        let below = ZoomPlacement { target: ROOT, top: Some(px(900.)), corrections: 0 };
+        assert_eq!(below.desired_top(px(800.), px(30.)), px(799.));
+    }
+
+    #[test]
+    fn wheel_scroll_step_preserves_full_distance_at_26m_px() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use flowie_core::{DisplayRow, Row};
+
+        use super::super::heights::HeightMap;
+        use super::super::row_tree::{RowEntry, RowTree};
+
+        let entries: Vec<RowEntry> = (0..260_000)
+            .map(|_| RowEntry::new(DisplayRow { row: Row { id: NodeId::random(), depth: 0 }, leaving: false }, 104.0))
+            .collect();
+        let rt = Rc::new(RefCell::new(RowTree::from_entries(entries)));
+        let mut map = HeightMap::with_rows(rt);
+        map.set_edges(64.0, 40.0);
+
+        let list = ListState::new(260_000 + HEAD + 1, gpui::ListAlignment::Top, px(600.));
+        let start_y = 20_000_000.0;
+        let (start_ix, start_off) = map.find(start_y);
+        list.scroll_to(gpui::ListOffset { item_ix: start_ix, offset_in_item: px(start_off as f32) });
+
+        let mut wheel = WheelScroll::default();
+        wheel.push(px(60.0));
+        for _ in 0..40 {
+            if !wheel.running() {
+                break;
+            }
+            wheel.step_with_dt(&list, &map, 1.0 / 60.0, 800.0);
+        }
+        assert!(!wheel.running(), "wheel should finish cleanly without getting stuck");
+        let end = list.logical_scroll_top();
+        let end_y = map.prefix(end.item_ix) + f64::from(f32::from(end.offset_in_item));
+        let scrolled = end_y - start_y;
+        assert!((scrolled - 60.0).abs() < 0.5, "expected ~60px scroll at 20M px offset, got {scrolled}");
     }
 }
