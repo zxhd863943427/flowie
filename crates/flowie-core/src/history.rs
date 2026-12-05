@@ -165,4 +165,35 @@ impl History {
         self.undo.push(Step { changes: inverse, kind: Kind::Structure, ..step });
         Some(caret)
     }
+
+    fn apply_step_with_changes(
+        from: &mut Vec<Step>,
+        to: &mut Vec<Step>,
+        tree: &mut Tree,
+        take_before: bool,
+    ) -> Option<(Option<Caret>, Vec<Change>)> {
+        let mut step = from.pop()?;
+        let changes: Vec<Change> =
+            std::mem::take(&mut step.changes).into_iter().map(|k| Change { id: k.id, before: k.before.map(|b| *b), after: None }).collect();
+        let mut applied = tree.revert(&changes);
+        let inverse = for_undo(applied.iter().cloned());
+        if applied.len() <= 2048 {
+            for c in &mut applied {
+                c.after = tree.record(c.id).cloned();
+            }
+        }
+        let caret = if take_before { step.caret_before } else { step.caret_after };
+        to.push(Step { changes: inverse, kind: Kind::Structure, ..step });
+        Some((caret, applied))
+    }
+
+    /// Undo the last step and return both its restored caret and the forward-applied `Change`s.
+    pub fn undo_with_changes(&mut self, tree: &mut Tree) -> Option<(Option<Caret>, Vec<Change>)> {
+        Self::apply_step_with_changes(&mut self.undo, &mut self.redo, tree, true)
+    }
+
+    /// Redo the last undone step and return both its restored caret and the forward-applied `Change`s.
+    pub fn redo_with_changes(&mut self, tree: &mut Tree) -> Option<(Option<Caret>, Vec<Change>)> {
+        Self::apply_step_with_changes(&mut self.redo, &mut self.undo, tree, false)
+    }
 }

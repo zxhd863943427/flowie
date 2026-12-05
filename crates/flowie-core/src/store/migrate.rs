@@ -130,6 +130,7 @@ pub(super) fn open(path: &Path, format: &Format<'_>) -> Result<Connection, OpenE
             upgrade(&mut conn, path, format, version)?;
         }
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        tune_connection(&conn);
         return Ok(conn);
     }
     if has_nodes > 0 {
@@ -143,7 +144,16 @@ pub(super) fn open(path: &Path, format: &Format<'_>) -> Result<Connection, OpenE
     }
     conn.execute_batch(format.schema)?;
     conn.pragma_update(None, "user_version", current)?;
+    tune_connection(&conn);
     Ok(conn)
+}
+
+fn tune_connection(conn: &Connection) {
+    let _ = conn.execute_batch(
+        "PRAGMA cache_size = -65536;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 268435456;",
+    );
 }
 
 fn connect(path: &Path) -> rusqlite::Result<Connection> {

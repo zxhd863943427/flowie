@@ -177,6 +177,14 @@ impl Workspace {
         Some(caret)
     }
 
+    /// Undo the last step, returning both its restored caret and the applied tree changes.
+    pub fn undo_with_changes(&mut self) -> Option<(Option<Caret>, Vec<flowie_core::tree::Change>)> {
+        let imports = self.history.undo_imports().cloned();
+        let (caret, changes) = self.history.undo_with_changes(&mut self.tree)?;
+        self.save_history_step(imports);
+        Some((caret, changes))
+    }
+
     /// Redo the last undone step and save the result. `None` when there is nothing to redo,
     /// otherwise the caret from after that step.
     pub fn redo(&mut self) -> Option<Option<Caret>> {
@@ -184,6 +192,14 @@ impl Workspace {
         let caret = self.history.redo(&mut self.tree)?;
         self.save_history_step(imports);
         Some(caret)
+    }
+
+    /// Redo the last undone step, returning both its restored caret and the applied tree changes.
+    pub fn redo_with_changes(&mut self) -> Option<(Option<Caret>, Vec<flowie_core::tree::Change>)> {
+        let imports = self.history.redo_imports().cloned();
+        let (caret, changes) = self.history.redo_with_changes(&mut self.tree)?;
+        self.save_history_step(imports);
+        Some((caret, changes))
     }
 
     fn save_history_step(&mut self, imports: Option<ImportState>) {

@@ -147,29 +147,30 @@ pub fn open(path: &Path) -> Result<Connection, OpenError> {
 }
 
 pub fn load(conn: &Connection) -> rusqlite::Result<(Vec<Node>, Vec<(String, String)>)> {
+    let cap: usize = conn.query_row("SELECT count(*) FROM nodes", [], |r| r.get::<_, i64>(0)).unwrap_or(0).max(0) as usize;
     let mut stmt = conn.prepare(
         "SELECT id, parent, rank, text, note, completed, collapsed, created, modified, kind, mirror, image, star, deleted_at FROM nodes",
     )?;
-    let nodes = stmt
-        .query_map([], |r| {
-            Ok(Node {
-                id: r.get(0)?,
-                parent: r.get(1)?,
-                rank: r.get(2)?,
-                text: r.get(3)?,
-                note: r.get(4)?,
-                completed: r.get::<_, i64>(5)? != 0,
-                collapsed: r.get::<_, i64>(6)? != 0,
-                created: r.get(7)?,
-                modified: r.get(8)?,
-                kind: crate::tree::BlockKind::from_u8(r.get::<_, i64>(9)? as u8),
-                mirror: r.get(10)?,
-                image: r.get(11)?,
-                star: r.get(12)?,
-                deleted_at: r.get(13)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut nodes = Vec::with_capacity(cap);
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        nodes.push(Node {
+            id: r.get(0)?,
+            parent: r.get(1)?,
+            rank: r.get(2)?,
+            text: r.get(3)?,
+            note: r.get(4)?,
+            completed: r.get::<_, i64>(5)? != 0,
+            collapsed: r.get::<_, i64>(6)? != 0,
+            created: r.get(7)?,
+            modified: r.get(8)?,
+            kind: crate::tree::BlockKind::from_u8(r.get::<_, i64>(9)? as u8),
+            mirror: r.get(10)?,
+            image: r.get(11)?,
+            star: r.get(12)?,
+            deleted_at: r.get(13)?,
+        });
+    }
     let mut stmt = conn.prepare("SELECT key, value FROM meta")?;
     let meta = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok((nodes, meta))
