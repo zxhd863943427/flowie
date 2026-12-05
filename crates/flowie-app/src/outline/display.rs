@@ -717,6 +717,10 @@ impl Outline {
     }
 
     fn refresh_with(&mut self, animate: bool, mut reset_list: bool) {
+        self.match_jump_task = None;
+        self.match_jump_hits = None;
+        self.search_task = None;
+        self.search_edit_pending = None;
         // Never draw a page that no longer exists (deleted while zoomed into it).
         if self.zoom != ROOT && !self.ws.tree.contains(self.zoom) {
             self.zoom = ROOT;
@@ -729,7 +733,7 @@ impl Outline {
             let activated = self.row_tree.borrow_mut().activate_zoom(&self.ws.tree, self.zoom);
             if activated {
                 let new_len = self.row_tree.borrow().len();
-                let empty_hint = self.row_tree.borrow().is_live_empty() && !self.query.is_empty();
+                let empty_hint = self.search_task.is_none() && self.row_tree.borrow().is_live_empty() && !self.query.is_empty();
                 let misses = if self.heights.column() > 0.0 && self.ws.tree.contains(self.zoom) {
                     self.heights.recompute_active_readonly(&mut self.row_tree.borrow_mut(), self.zoom, empty_hint)
                 } else {
@@ -751,6 +755,61 @@ impl Outline {
 
         let (new_rows, virtuals) = flowie_core::flatten_mapped(&self.ws.tree, self.zoom, &opts);
         self.install_rows(new_rows, virtuals, animate, reset_list, opts.query.is_none());
+    }
+
+    pub(super) fn remeasure_search_edit(&mut self, id: NodeId) {
+        if self.ws.tree.source(self.zoom) == id {
+            self.list.remeasure_items(0..HEAD);
+            self.heights.invalidate_header();
+        }
+        let editing = self.editing_node();
+        for row in std::iter::once(id).chain(editing).chain(self.ws.tree.mirrors_of(id)) {
+            self.heights.mark_dirty(row);
+            if let Some(ix) = self.display_index(row) {
+                let item = ix + HEAD;
+                self.list.remeasure_items(item..item + 1);
+            }
+        }
+    }
+
+    pub(super) fn clear_search_rows(&mut self, terms: Vec<String>) {
+        self.highlight_terms = terms;
+        self.row_tree.borrow_mut().set_projected(SegmentTree::new());
+        self.list.reset_with_uniform_height(HEAD + 1, self.row_height_hint());
+        self.heights.invalidate();
+        self.view_tag = (self.zoom, self.hide_completed, false);
+    }
+
+    pub(super) fn append_search_rows(&mut self, rows: Vec<Row>, virtuals: Vec<(NodeId, NodeId)>) {
+        if rows.is_empty() {
+            return;
+        }
+        if !virtuals.is_empty() {
+            self.ws.tree.add_virtuals(virtuals);
+        }
+        let start = self.row_tree.borrow().len();
+        let count = rows.len();
+        let default_h = f64::from(self.row_height_hint());
+        let mut ids = Vec::with_capacity(count);
+        let entries: Vec<RowEntry> = {
+            let rt = self.row_tree.borrow();
+            rows.into_iter()
+                .map(|row| {
+                    ids.push(row.id);
+                    build_meta_entry(&self.ws.tree, &rt, row, default_h)
+                })
+                .collect()
+        };
+        self.row_tree.borrow_mut().splice(start..start, entries);
+        let footer = start + HEAD;
+        let top = self.list.logical_scroll_top();
+        self.list.splice(footer..footer, count);
+        if top.item_ix == footer {
+            self.list.scroll_to(gpui::ListOffset { item_ix: footer, offset_in_item: px(0.) });
+        }
+        if !self.heights.is_dirty() {
+            self.heights.extend_dirty_unique(ids);
+        }
     }
 
     pub(super) fn install_rows(
@@ -870,7 +929,7 @@ impl Outline {
         }
 
         if let Some(misses) = dirty_misses {
-            let empty_hint = self.row_tree.borrow().is_live_empty() && !self.query.is_empty();
+            let empty_hint = self.search_task.is_none() && self.row_tree.borrow().is_live_empty() && !self.query.is_empty();
             self.heights.sync_zoom_clean(self.zoom, empty_hint);
             if !misses.is_empty() {
                 self.heights.extend_dirty_unique(misses);

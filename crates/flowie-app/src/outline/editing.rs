@@ -51,8 +51,10 @@ impl Outline {
         match target {
             Target::Text(id) => {
                 let src = self.ws.tree.source(id);
+                let query = self.view_options().query;
+                let was_match = query.as_ref().is_some_and(|q| q.matches(self.ws.tree.node(src)));
                 self.ws.tree.set_text(src, &text);
-                self.commit_typing(src, before, cx);
+                self.commit_typing(src, before, query, was_match, cx);
                 if !mark {
                     self.check_inline(&new, cx);
                 }
@@ -67,11 +69,13 @@ impl Outline {
             }
             Target::Note(id) => {
                 let src = self.ws.tree.source(id);
+                let query = self.view_options().query;
+                let was_match = query.as_ref().is_some_and(|q| q.matches(self.ws.tree.node(src)));
                 self.ws.tree.set_note(src, &text);
-                self.commit_typing(src, before, cx);
+                self.commit_typing(src, before, query, was_match, cx);
             }
             Target::Search => {
-                self.set_query(text);
+                self.set_query(text, cx);
                 cx.notify();
             }
             Target::Field(f) => {
@@ -506,7 +510,7 @@ impl Outline {
         }
         match self.edit_target() {
             Some(Target::Search) => {
-                self.set_query(String::new());
+                self.set_query(String::new(), cx);
                 self.edit = self.first_row().map(|r| Edit::new(Target::Text(r.id), 0));
             }
             Some(Target::Note(id)) => {
@@ -519,13 +523,13 @@ impl Outline {
                     self.block = Some(BlockSel { anchor: id, head: id });
                     self.edit = None;
                 } else if !self.query.is_empty() {
-                    self.set_query(String::new());
+                    self.set_query(String::new(), cx);
                 }
             }
             Some(Target::Palette | Target::Field(_)) => {}
             None => {
                 if self.block.take().is_none() && !self.query.is_empty() {
-                    self.set_query(String::new());
+                    self.set_query(String::new(), cx);
                 }
             }
         }

@@ -93,11 +93,10 @@ impl Outline {
             gpui::NavigationDirection::Back => self.forward_pages.push(current),
             gpui::NavigationDirection::Forward => self.back_pages.push(current),
         }
-        self.query = location.query;
         self.palette = None;
         self.inline = None;
         self.calendar = None;
-        self.show_page(location.zoom, cx);
+        self.show_page(location.zoom, Some(location.query), cx);
         let item_ix = location
             .top_row
             .and_then(|id| self.display_index(id))
@@ -112,7 +111,7 @@ impl Outline {
             self.back_pages.push(self.page_location());
             self.forward_pages.clear();
         }
-        self.show_page(id, cx);
+        self.show_page(id, None, cx);
     }
 
     /// Note where the current page is scrolled to (not while searching: that list is a different one).
@@ -145,12 +144,13 @@ impl Outline {
         Some(s.top_row)
     }
 
-    fn show_page(&mut self, id: NodeId, cx: &mut Context<Self>) {
+    fn show_page(&mut self, id: NodeId, query: Option<String>, cx: &mut Context<Self>) {
         let came_from = self.zoom;
         let returning = id != came_from && self.ws.tree.is_ancestor(id, came_from);
+        let query_is_zoom = query.is_none();
         let target_top = self.zoom_positions.get(&came_from).copied();
         self.zoom_placement = None;
-        if id != came_from {
+        if query_is_zoom && id != came_from {
             self.zoom_positions.retain(|&node, _| if node == id { returning } else { self.ws.tree.is_ancestor(node, id) });
             if !returning && !self.is_auxiliary_page_open() && self.row_on_screen(id) {
                 let view = self.list.viewport_bounds();
@@ -158,6 +158,8 @@ impl Outline {
                     self.zoom_positions.insert(id, bounds.top() - view.top());
                 }
             }
+        } else if !query_is_zoom {
+            self.zoom_positions.clear();
         }
         self.popover.close();
         self.remember_scroll();
@@ -165,6 +167,13 @@ impl Outline {
         self.wheel = WheelScroll::default();
         self.title_settle = None;
         self.follow_edit = 0;
+        self.search_task = None;
+        self.match_jump_task = None;
+        self.match_jump_hits = None;
+        self.search_edit_pending = None;
+        if let Some(query) = query {
+            self.query = query;
+        }
         self.zoom = id;
         self.see_around(id);
         // Going anywhere closes What's New (and Trash) without putting the caret back.
@@ -172,11 +181,17 @@ impl Outline {
         self.block = None;
         self.ws.history.seal();
         self.anims.clear();
-        self.refresh_reset();
+        if !self.query.is_empty() {
+            let terms = self.parse_query(&self.query).highlight_terms();
+            self.clear_search_rows(terms);
+            self.start_search_scan(false, cx);
+        } else {
+            self.refresh_reset();
+        }
         self.zoom_tween = Some(Tween::new(anim::ZOOM));
         self.set_meta("zoom", &id.to_string());
         let returning_row = returning && self.row_index(came_from).is_some();
-        let place_target = self.query.is_empty() && returning_row;
+        let place_target = query_is_zoom && returning_row;
         let top = if place_target { None } else { self.restore_scroll() };
         // Put the caret somewhere sensible: on the node we came out of, or the top row.
         let target = if returning_row {
@@ -327,7 +342,7 @@ impl Outline {
 
     /// Change the search. Starting one notes where the page was scrolled;
     /// clearing it scrolls the page back there instead of to the top.
-    pub(super) fn set_query(&mut self, q: String) {
+    pub(super) fn set_query(&mut self, q: String, cx: &mut Context<Self>) {
         if q == self.query {
             return;
         }
@@ -335,20 +350,95 @@ impl Outline {
             self.remember_scroll();
         }
         self.query = q;
-        self.refresh_reset();
-        self.restore_scroll();
+        self.zoom_placement = None;
+        self.search_task = None;
+        self.search_edit_pending = None;
+        self.match_jump_task = None;
+        self.match_jump_hits = None;
+        if Query::parse(&self.query).is_empty() {
+            self.refresh_reset();
+            self.restore_scroll();
+            return;
+        }
+
+        self.clear_search_rows(Vec::new());
+        self.start_search_scan(false, cx);
+    }
+
+    pub(super) fn start_search_scan(&mut self, preserve_rows: bool, cx: &mut Context<Self>) {
+        self.match_jump_task = None;
+        self.match_jump_hits = None;
+        // Coalesce keystrokes and yield between batches so input and paint can run.
+        self.search_task = Some(cx.spawn(async move |this, cx| {
+            use std::time::{Duration, Instant};
+
+            cx.background_executor().timer(Duration::from_millis(80)).await;
+            let mut progress = None;
+            let mut rows = Vec::new();
+            let mut virtuals = Vec::new();
+            loop {
+                let done = this.update(cx, |outline, cx| {
+                    let revision = outline.ws.tree.revision();
+                    if progress.as_ref().is_some_and(|(_, _, started)| *started != revision) {
+                        progress = None;
+                        rows.clear();
+                        virtuals.clear();
+                    }
+                    let (scan, query, _) = progress.get_or_insert_with(|| {
+                        let query = outline.parse_query(&outline.query);
+                        if !preserve_rows && outline.row_count() > 0 {
+                            outline.clear_search_rows(query.highlight_terms());
+                            cx.notify();
+                        } else {
+                            outline.highlight_terms = query.highlight_terms();
+                        }
+                        (flowie_core::SearchStream::new(&outline.ws.tree, outline.zoom), query, revision)
+                    });
+                    let deadline = Instant::now() + Duration::from_millis(4);
+                    let batch = scan.advance(&outline.ws.tree, query, outline.hide_completed, || Instant::now() >= deadline);
+                    let changed = !batch.rows.is_empty();
+                    if preserve_rows {
+                        rows.extend(batch.rows);
+                        virtuals.extend(batch.virtuals);
+                    } else {
+                        outline.append_search_rows(batch.rows, batch.virtuals);
+                    }
+                    if batch.complete {
+                        outline.search_task = None;
+                        if preserve_rows {
+                            let same = outline.row_tree.borrow_mut().collect_live_rows() == rows;
+                            if !same {
+                                outline.install_rows(std::mem::take(&mut rows), std::mem::take(&mut virtuals), false, false, false);
+                            }
+                        }
+                        if outline.row_count() == 0 {
+                            outline.list.remeasure_items(0..HEAD);
+                            outline.heights.invalidate_header();
+                        }
+                    }
+                    if (!preserve_rows && changed) || batch.complete {
+                        cx.notify();
+                    }
+                    batch.complete
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+                crate::ui::yield_to_ui().await;
+            }
+        }));
     }
 
     /// Clear the search and keep the caret in the (now empty) search box.
     pub fn clear_search(&mut self, cx: &mut Context<Self>) {
         self.close_auxiliary_page(false, cx);
-        self.set_query(String::new());
+        self.set_query(String::new(), cx);
         self.start_edit(Target::Search, 0, cx);
     }
 
     pub fn search_for(&mut self, q: &str, cx: &mut Context<Self>) {
         self.close_auxiliary_page(false, cx);
-        self.set_query(q.to_string());
+        self.set_query(q.to_string(), cx);
         self.start_edit(Target::Search, self.query.len(), cx);
     }
 
@@ -370,30 +460,88 @@ impl Outline {
 
     fn jump_match(&mut self, dir: isize, cx: &mut Context<Self>) {
         let q = self.parse_query(&self.query);
-        if q.is_empty() {
+        if q.is_empty() || self.search_task.is_some() {
             return;
         }
-        let hits: Vec<NodeId> = self
-            .row_tree
-            .borrow_mut()
-            .collect_live_rows()
-            .into_iter()
-            .map(|r| r.id)
-            .filter(|id| q.matches(self.ws.tree.node(self.ws.tree.source(*id))))
-            .collect();
+        self.match_jump_task = None;
+        let revision = self.ws.tree.revision();
+        if !q.depends_on_search_context() {
+            if let Some((query, cached_rev, hits)) = &self.match_jump_hits {
+                if *cached_rev == revision && *query == self.query {
+                    if let Some((id, index)) = self.match_target(hits, dir) {
+                        let total = hits.len();
+                        self.open_match(id, index, total, cx);
+                    }
+                    return;
+                }
+            }
+        }
+        let start_node = self.editing_node();
+        self.match_jump_task = Some(cx.spawn(async move |this, cx| {
+            use std::time::{Duration, Instant};
+
+            let mut checked = 0usize;
+            let mut hits: Vec<NodeId> = Vec::new();
+            loop {
+                let done = this.update(cx, |outline, cx| {
+                    if outline.ws.tree.revision() != revision || outline.search_task.is_some() || outline.editing_node() != start_node {
+                        outline.match_jump_task = None;
+                        return true;
+                    }
+                    let until = Instant::now() + Duration::from_millis(4);
+                    let total_len = outline.row_tree.borrow().len();
+                    while checked < total_len {
+                        let chunk_end = (checked + 256).min(total_len);
+                        let mut rt = outline.row_tree.borrow_mut();
+                        rt.for_each_display_in(checked..chunk_end, |_, e| {
+                            if !e.d.leaving && q.matches(outline.ws.tree.node(outline.ws.tree.source(e.d.row.id))) {
+                                hits.push(e.d.row.id);
+                            }
+                        });
+                        checked = chunk_end;
+                        if Instant::now() >= until {
+                            return false;
+                        }
+                    }
+                    if let Some((id, index)) = outline.match_target(&hits, dir) {
+                        outline.open_match(id, index, hits.len(), cx);
+                    }
+                    if !q.depends_on_search_context() {
+                        outline.match_jump_hits = Some((outline.query.clone(), revision, std::mem::take(&mut hits)));
+                    }
+                    outline.match_jump_task = None;
+                    true
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+                crate::ui::yield_to_ui().await;
+            }
+        }));
+    }
+
+    fn match_target(&self, hits: &[NodeId], dir: isize) -> Option<(NodeId, usize)> {
         if hits.is_empty() {
-            return;
+            return None;
         }
-        let cur = self.editing_node().and_then(|id| hits.iter().position(|h| *h == id));
+        let rt = self.row_tree.borrow();
+        let cur = self
+            .editing_node()
+            .and_then(|id| rt.live_index(id))
+            .and_then(|index| hits.binary_search_by_key(&index, |id| rt.live_index(*id).unwrap_or(usize::MAX)).ok());
+        drop(rt);
         let next = match cur {
             Some(i) => (i as isize + dir).rem_euclid(hits.len() as isize) as usize,
             None if dir > 0 => 0,
             None => hits.len() - 1,
         };
-        let id = hits[next];
+        Some((hits[next], next))
+    }
+
+    fn open_match(&mut self, id: NodeId, index: usize, total: usize, cx: &mut Context<Self>) {
         let len = self.ws.tree.node(self.ws.tree.source(id)).text.len();
         self.start_edit(Target::Text(id), len, cx);
-        self.toast(t!("toast.match", index = next + 1, total = hits.len()));
+        self.toast(t!("toast.match", index = index + 1, total = total));
     }
 
     pub fn next_match(&mut self, _: &NextMatch, _: &mut Window, cx: &mut Context<Self>) {

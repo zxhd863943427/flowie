@@ -64,13 +64,31 @@ impl Outline {
         cx.notify();
     }
 
-    pub(super) fn commit_typing(&mut self, id: NodeId, before: Option<Caret>, cx: &mut Context<Self>) {
+    pub(super) fn commit_typing(
+        &mut self,
+        id: NodeId,
+        before: Option<Caret>,
+        query: Option<flowie_core::Query>,
+        was_match: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.see_around(id);
         let after = self.caret();
         self.ws.commit_typing(id, before, after);
-        self.heights.mark_dirty(id);
-        for m in self.ws.tree.mirrors_of(id) {
-            self.heights.mark_dirty(m);
+        if let Some(query) = query {
+            self.remeasure_search_edit(id);
+            if self.search_edit_pending.is_some() || query.depends_on_search_context() || was_match != query.matches(self.ws.tree.node(id))
+            {
+                self.search_task = None;
+                self.match_jump_task = None;
+                self.match_jump_hits = None;
+                self.search_edit_pending = Some(id);
+            }
+        } else {
+            self.heights.mark_dirty(id);
+            for m in self.ws.tree.mirrors_of(id) {
+                self.heights.mark_dirty(m);
+            }
         }
         cx.notify();
     }

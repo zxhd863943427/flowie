@@ -1557,7 +1557,7 @@ impl Outline {
         let scale_bits = window.scale_factor().to_bits();
         self.heights.scale_bits = scale_bits;
         let column = self.config.content_width.max_px().map_or(list_w, |max| list_w.min(max)).round().max(1.);
-        let empty_hint = self.row_tree.borrow().is_live_empty() && !self.query.is_empty();
+        let empty_hint = self.search_task.is_none() && self.row_tree.borrow().is_live_empty() && !self.query.is_empty();
         let mut stale_bounds = self.heights.sync_zoom(self.zoom, empty_hint);
         if (column - self.heights.column).abs() >= 1. {
             self.heights.column = column;
