@@ -4,6 +4,56 @@
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct NodeId(pub u128);
 
+/// Fast non-cryptographic hasher for random 128-bit `NodeId` keys (and small tuples).
+#[derive(Default, Clone, Copy)]
+pub struct NodeHasher(u64);
+
+impl std::hash::Hasher for NodeHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h ^ b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+        self.0 = h;
+    }
+
+    #[inline]
+    fn write_u128(&mut self, i: u128) {
+        let lo = i as u64;
+        let hi = (i >> 64) as u64;
+        let mut x = self.0 ^ lo ^ hi.rotate_left(17);
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        self.0 = x ^ (x >> 27);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        let mut x = self.0 ^ i;
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        self.0 = x ^ (x >> 27);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.write_u64(i as u64);
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.0 = (self.0 ^ i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+pub type BuildNodeHasher = std::hash::BuildHasherDefault<NodeHasher>;
+pub type NodeMap<V> = std::collections::HashMap<NodeId, V, BuildNodeHasher>;
+pub type NodeSet = std::collections::HashSet<NodeId, BuildNodeHasher>;
+
 /// The invisible root of every outline (the nil UUID). Its children are the top-level bullets.
 pub const ROOT: NodeId = NodeId(0);
 

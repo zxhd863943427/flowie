@@ -149,27 +149,127 @@ impl Query {
         if self.terms.is_empty() {
             return true;
         }
-        let text = fold(&node.text);
-        let note = if node.note.is_empty() { String::new() } else { fold(&node.note) };
-        let now = crate::tree::now_millis();
-        let dates = || crate::markup::dates(&node.text);
-        self.terms.iter().all(|(neg, term)| {
+        let now = if self.terms.iter().any(|(_, t)| matches!(t, Term::Changed(_))) { crate::tree::now_millis() } else { 0 };
+        self.matches_at(node, now)
+    }
+
+    /// Same as [`Query::matches`], with caller-supplied timestamp `now` (avoids per-node clock reads).
+    pub fn matches_at(&self, node: &Node, now: i64) -> bool {
+        if self.terms.is_empty() {
+            return true;
+        }
+        // Pass 1: evaluate cheap metadata / boolean terms first to avoid scanning text on misses.
+        for (neg, term) in &self.terms {
             let hit = match term {
-                Term::Text(s) => text.contains(s.as_str()) || note.contains(s.as_str()),
-                Term::Tag(tag) => has_tag(&text, tag) || has_tag(&note, tag),
                 Term::Done(d) => node.completed == *d,
                 Term::Kinds(k) => k.contains(&node.kind),
                 Term::HasNote => !node.note.trim().is_empty(),
                 Term::HasImage => !node.image.is_empty(),
                 Term::New => self.new.contains(&node.id),
                 Term::Changed(ms) => now - node.modified <= *ms,
-                Term::DatePrefix(p) => dates().iter().any(|d| d.starts_with(p.as_str())),
-                Term::Before(b) => dates().iter().any(|d| *d < b.as_str()),
-                Term::After(a) => dates().iter().any(|d| *d > a.as_str()),
+                _ => continue,
             };
-            hit != *neg
-        })
+            if hit == *neg {
+                return false;
+            }
+        }
+        // Pass 2: evaluate text, tag, and date terms.
+        let mut folded_text: Option<String> = None;
+        let mut folded_note: Option<String> = None;
+        let mut cached_dates: Option<Vec<&str>> = None;
+        for (neg, term) in &self.terms {
+            let hit = match term {
+                Term::Text(s) => {
+                    contains_ignore_case_with(&node.text, s, &mut folded_text)
+                        || (!node.note.is_empty() && contains_ignore_case_with(&node.note, s, &mut folded_note))
+                }
+                Term::Tag(tag) => {
+                    let t = folded_text.get_or_insert_with(|| fold(&node.text));
+                    if has_tag(t, tag) {
+                        true
+                    } else if !node.note.is_empty() {
+                        let n = folded_note.get_or_insert_with(|| fold(&node.note));
+                        has_tag(n, tag)
+                    } else {
+                        false
+                    }
+                }
+                Term::DatePrefix(p) => {
+                    let dates = cached_dates.get_or_insert_with(|| crate::markup::dates(&node.text));
+                    dates.iter().any(|d| d.starts_with(p.as_str()))
+                }
+                Term::Before(b) => {
+                    let dates = cached_dates.get_or_insert_with(|| crate::markup::dates(&node.text));
+                    dates.iter().any(|d| *d < b.as_str())
+                }
+                Term::After(a) => {
+                    let dates = cached_dates.get_or_insert_with(|| crate::markup::dates(&node.text));
+                    dates.iter().any(|d| *d > a.as_str())
+                }
+                Term::Done(_) | Term::Kinds(_) | Term::HasNote | Term::HasImage | Term::New | Term::Changed(_) => continue,
+            };
+            if hit == *neg {
+                return false;
+            }
+        }
+        true
     }
+
+    /// These filters can change membership beyond the node being edited.
+    pub fn depends_on_search_context(&self) -> bool {
+        self.terms.iter().any(|(_, term)| matches!(term, Term::New | Term::Changed(_)))
+    }
+}
+
+/// Zero-allocation case-insensitive substring check when `haystack` & `needle_lower`
+/// only contain ASCII and/or CJK `U+3000..=U+9FFF` characters.
+#[inline]
+pub fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    let mut scratch = None;
+    contains_ignore_case_with(haystack, needle_lower, &mut scratch)
+}
+
+#[inline]
+fn contains_ignore_case_with(haystack: &str, needle_lower: &str, folded_cache: &mut Option<String>) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        return ascii_contains_ignore_case(haystack.as_bytes(), needle_lower.as_bytes());
+    }
+    // If `needle_lower` contains only caseless characters (CJK ideographs/kana/symbols U+3000..=U+9FFF
+    // and non-letter ASCII), no uppercase character in `haystack` can fold into `needle_lower`.
+    let needle_caseless = needle_lower.chars().all(|c| (c.is_ascii() && !c.is_ascii_lowercase()) || ('\u{3000}'..='\u{9FFF}').contains(&c));
+    if needle_caseless {
+        return haystack.contains(needle_lower);
+    }
+    // If `needle_lower` has only ASCII + CJK and `haystack` has no uppercase ASCII (and no non-ASCII
+    // characters outside caseless CJK/punctuation blocks), `haystack.contains(needle_lower)` is exact.
+    let is_caseless_non_ascii = |c: char| matches!(c as u32, 0x2000..=0x206F | 0x3000..=0x9FFF | 0xFF00..=0xFFEF);
+    if needle_lower.chars().all(|c| c.is_ascii() || is_caseless_non_ascii(c))
+        && haystack.chars().all(|c| (c.is_ascii() && !c.is_ascii_uppercase()) || is_caseless_non_ascii(c))
+    {
+        return haystack.contains(needle_lower);
+    }
+    let folded = folded_cache.get_or_insert_with(|| fold(haystack));
+    folded.contains(needle_lower)
+}
+
+#[inline]
+fn ascii_contains_ignore_case(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    if needle_lower.len() > haystack.len() {
+        return false;
+    }
+    let first = needle_lower[0];
+    let limit = haystack.len() - needle_lower.len();
+    let mut i = 0;
+    while i <= limit {
+        if haystack[i].to_ascii_lowercase() == first && haystack[i..i + needle_lower.len()].eq_ignore_ascii_case(needle_lower) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Case folding for matching (lowercase; good enough for CJK, which has no case).

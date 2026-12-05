@@ -41,10 +41,10 @@ impl ShortIds {
 
     /// Re-read the tree's ids if it changed since the last call.
     pub fn update(&mut self, tree: &Tree) {
-        if self.revision == Some(tree.revision()) {
+        if self.revision == Some(tree.id_revision()) {
             return;
         }
-        self.revision = Some(tree.revision());
+        self.revision = Some(tree.id_revision());
         self.sorted.clear();
         self.sorted.extend(tree.nodes().map(|n| n.id).filter(|id| *id != ROOT));
         self.sorted.sort_unstable();
