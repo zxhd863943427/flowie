@@ -7,7 +7,7 @@ use flowie_core::{markup, search::today, BlockKind, NodeId};
 use gpui::{div, point, prelude::*, px, AnyElement, Context, MouseButton, Window};
 
 use crate::outline::{Edit, Outline, Target};
-use crate::overlays::palette::{node_label, Action, Entry, Inline, InlineKind, Mode};
+use crate::overlays::palette::{node_label, Action, Entry, Inline, InlineKind, Mode, RankedHits, RankedQuery};
 
 pub(crate) struct Cmd {
     /// Label key: `slash.<id>` in the locale files.
@@ -88,24 +88,6 @@ fn trigger_len(kind: InlineKind) -> usize {
 }
 
 impl Outline {
-    /// All `#tags` / `@mentions` in the outline with use counts.
-    fn tags(&self, sigil: char) -> Vec<(String, usize)> {
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        for n in self.ws.tree.nodes() {
-            if !n.text.contains(sigil) {
-                continue;
-            }
-            for r in markup::parse(&n.text) {
-                if matches!(r.kind, markup::Kind::Tag | markup::Kind::Mention) && n.text[r.range.clone()].starts_with(sigil) {
-                    *counts.entry(n.text[r.range].to_string()).or_default() += 1;
-                }
-            }
-        }
-        let mut v: Vec<_> = counts.into_iter().collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        v
-    }
-
     fn inline_query(&self) -> Option<String> {
         let i = self.inline.as_ref()?;
         let e = self.edit.as_ref()?;
@@ -117,44 +99,140 @@ impl Outline {
 
     pub fn inline_entries(&self) -> Vec<Entry> {
         let Some(i) = self.inline.as_ref() else { return Vec::new() };
-        let q = self.inline_query().unwrap_or_default().to_lowercase();
         match i.kind {
-            InlineKind::Slash(_) => SLASH
-                .iter()
-                .filter(|c| q.is_empty() || c.label().to_lowercase().contains(&q) || c.id.contains(&q) || c.aliases.contains(&q))
-                .map(|c| Entry { label: c.label().into(), detail: String::new(), icon: c.icon, action: (c.action)() })
-                .collect(),
-            InlineKind::Tag(sigil) => self
-                .tags(sigil)
-                .into_iter()
-                .filter(|(t, _)| t[1..].to_lowercase().starts_with(&q) && t.len() > q.len() + 1)
-                .take(8)
-                .map(|(t, n)| Entry {
-                    label: t.clone(),
-                    detail: format!("{n}"),
-                    icon: if sigil == '@' { "at-sign" } else { "hash" },
-                    action: Action::InsertText(format!("{t} ")),
-                })
-                .collect(),
-            InlineKind::Link => {
-                let mut entries: Vec<Entry> = self
-                    .search_nodes(&q, 9, &[])
-                    .into_iter()
-                    .filter(|id| *id != i.node)
-                    .take(8)
-                    .map(|id| Entry { label: node_label(self, id), detail: String::new(), icon: "link", action: Action::Node(id) })
-                    .collect();
-                // The query as typed (not lowercased) names the new page.
-                entries.extend(self.inline_query().and_then(|q| self.new_page_entry(&q)));
-                entries
+            InlineKind::Slash(_) => {
+                let q = self.inline_query().unwrap_or_default().to_lowercase();
+                SLASH
+                    .iter()
+                    .filter(|c| q.is_empty() || c.label().to_lowercase().contains(&q) || c.id.contains(&q) || c.aliases.contains(&q))
+                    .map(|c| Entry { label: c.label().into(), detail: String::new(), icon: c.icon, action: (c.action)() })
+                    .collect()
+            }
+            InlineKind::Tag(_) | InlineKind::Link => {
+                if self.inline_search_query == self.inline_query() {
+                    self.inline_search_entries.clone()
+                } else {
+                    Vec::new()
+                }
             }
         }
     }
 
+    fn install_inline_entries(&mut self, entries: Vec<Entry>, cx: &mut Context<Self>) {
+        self.inline_entries_len = entries.len();
+        self.inline_search_entries = entries;
+        self.inline_search_task = None;
+        if let Some(i) = self.inline.as_mut() {
+            i.selected = 0;
+        }
+        self.popup_scroll.scroll_to_item(0);
+        if self.inline_entries_len == 0 && !matches!(self.inline.as_ref().map(|i| i.kind), Some(InlineKind::Link)) {
+            self.inline = None;
+        }
+        cx.notify();
+    }
+
+    fn refresh_inline(&mut self, cx: &mut Context<Self>) {
+        self.inline_search_task = None;
+        self.inline_search_entries.clear();
+        self.inline_search_query = None;
+        self.inline_entries_len = 0;
+        let Some(i) = self.inline.clone() else { return };
+        if matches!(i.kind, InlineKind::Slash(_)) {
+            self.inline_entries_len = self.inline_entries().len();
+            if self.inline_entries_len == 0 {
+                self.inline = None;
+            }
+            return;
+        }
+        let Some(query) = self.inline_query() else { return };
+        self.inline_search_query = Some(query.clone());
+        let wanted = query.clone();
+        let valid = move |outline: &Self| {
+            outline.editing_node() == Some(i.node)
+                && outline.inline.as_ref().is_some_and(|live| live.node == i.node && live.kind == i.kind && live.start == i.start)
+                && outline.inline_query().as_deref() == Some(wanted.as_str())
+        };
+        self.inline_search_task = Some(match i.kind {
+            InlineKind::Link => {
+                let rank = RankedQuery::new(&query, 8, Vec::new(), vec![i.node], !query.trim().is_empty());
+                self.scan_nodes(
+                    60,
+                    valid,
+                    move |state, tree, node, depth| rank.visit(state, tree, node, depth),
+                    move |outline, state: RankedHits, cx| {
+                        let exact = state.exact;
+                        let mut entries: Vec<_> = state
+                            .ids()
+                            .into_iter()
+                            .map(|id| Entry {
+                                label: node_label(outline, id),
+                                detail: String::new(),
+                                icon: "link",
+                                action: Action::Node(id),
+                            })
+                            .collect();
+                        if !exact {
+                            entries.extend(outline.new_page_entry(&query));
+                        }
+                        outline.install_inline_entries(entries, cx);
+                    },
+                    cx,
+                )
+            }
+            InlineKind::Tag(sigil) => {
+                let query = query.to_lowercase();
+                self.scan_nodes(
+                    60,
+                    valid,
+                    move |counts: &mut HashMap<String, usize>, _, node, _| {
+                        if !node.text.contains(sigil) {
+                            return;
+                        }
+                        for run in markup::parse(&node.text) {
+                            let tag = &node.text[run.range];
+                            if matches!(run.kind, markup::Kind::Tag | markup::Kind::Mention)
+                                && tag.starts_with(sigil)
+                                && tag.len() > query.len() + 1
+                                && tag[1..].to_lowercase().starts_with(&query)
+                            {
+                                *counts.entry(tag.to_string()).or_default() += 1;
+                            }
+                        }
+                    },
+                    move |outline, counts, cx| {
+                        let mut hits: Vec<_> = counts.into_iter().collect();
+                        let order = |a: &(String, usize), b: &(String, usize)| b.1.cmp(&a.1).then(a.0.cmp(&b.0));
+                        if hits.len() > 8 {
+                            hits.select_nth_unstable_by(8, order);
+                            hits.truncate(8);
+                        }
+                        hits.sort_unstable_by(order);
+                        let entries = hits
+                            .into_iter()
+                            .map(|(tag, count)| Entry {
+                                label: tag.clone(),
+                                detail: count.to_string(),
+                                icon: if sigil == '@' { "at-sign" } else { "hash" },
+                                action: Action::InsertText(format!("{tag} ")),
+                            })
+                            .collect();
+                        outline.install_inline_entries(entries, cx);
+                    },
+                    cx,
+                )
+            }
+            InlineKind::Slash(_) => unreachable!(),
+        });
+    }
+
     /// After each edit of a bullet's text: open, update or close the popup.
-    pub fn check_inline(&mut self, inserted: &str) {
+    pub fn check_inline(&mut self, inserted: &str, cx: &mut Context<Self>) {
         let Some(Edit { target: Target::Text(node), .. }) = self.edit.as_ref() else {
             self.inline = None;
+            self.inline_search_task = None;
+            self.inline_search_entries.clear();
+            self.inline_search_query = None;
             return;
         };
         let node = *node;
@@ -179,13 +257,13 @@ impl Outline {
                     i.selected = 0;
                 }
                 self.popup_scroll.scroll_to_item(0);
-                self.inline_entries_len = self.inline_entries().len();
-                if self.inline_entries_len == 0 && !matches!(self.inline.as_ref().map(|i| i.kind), Some(InlineKind::Link)) {
-                    self.inline = None;
-                }
+                self.refresh_inline(cx);
                 return;
             }
             self.inline = None;
+            self.inline_search_task = None;
+            self.inline_search_entries.clear();
+            self.inline_search_query = None;
         }
         if inserted.chars().count() != 1 || caret == 0 || caret > text.len() {
             return;
@@ -206,10 +284,7 @@ impl Outline {
         if let Some((kind, start)) = kind {
             self.inline = Some(Inline { kind, node, start, selected: 0 });
             self.popup_scroll.scroll_to_item(0);
-            self.inline_entries_len = self.inline_entries().len();
-            if self.inline_entries_len == 0 && kind != InlineKind::Link {
-                self.inline = None;
-            }
+            self.refresh_inline(cx);
         }
     }
 
@@ -218,11 +293,17 @@ impl Outline {
         let entries = self.inline_entries();
         let Some(entry) = entries.get(ix.unwrap_or(i.selected)).cloned() else {
             self.inline = None;
+            self.inline_search_task = None;
+            self.inline_search_entries.clear();
+            self.inline_search_query = None;
             cx.notify();
             return false;
         };
         let caret = self.edit.as_ref().map(|e| e.caret()).unwrap_or(i.start);
         self.inline = None;
+        self.inline_search_task = None;
+        self.inline_search_entries.clear();
+        self.inline_search_query = None;
         // Remove the trigger and query text.
         self.replace_edit_text(i.start..caret, "", false, cx);
         match (i.kind, entry.action) {

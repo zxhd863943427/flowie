@@ -11,6 +11,7 @@
   "outline": {
     "linked_from": "引用来源",
     "mirrored_in": "镜像位置",
+    "searching": "正在搜索…",
     "no_match": "没有匹配“{query}”的条目",
     "link_count": "引用来源 · {count}",
     "save_error": "无法保存修改，正在自动重试（{error}）",

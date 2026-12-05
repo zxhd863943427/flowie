@@ -11,6 +11,7 @@
   "outline": {
     "linked_from": "Linked from",
     "mirrored_in": "Mirrored in",
+    "searching": "Searching…",
     "no_match": "No bullets match “{query}”",
     "link_count": "Linked from · {count}",
     "save_error": "Could not save changes — retrying automatically ({error})",

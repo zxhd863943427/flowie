@@ -54,7 +54,7 @@ impl Outline {
                 self.ws.tree.set_text(src, &text);
                 self.commit_typing(src, before, cx);
                 if !mark {
-                    self.check_inline(&new);
+                    self.check_inline(&new, cx);
                 }
             }
             Target::Palette => {
@@ -62,7 +62,7 @@ impl Outline {
                     p.query = text;
                     p.selected = 0;
                 }
-                self.refresh_palette();
+                self.refresh_palette(cx);
                 cx.notify();
             }
             Target::Note(id) => {

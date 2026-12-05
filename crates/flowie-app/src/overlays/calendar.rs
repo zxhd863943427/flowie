@@ -16,6 +16,7 @@ pub struct Calendar {
     pub month: u32,
     /// date -> number of bullets mentioning it
     pub counts: HashMap<String, usize>,
+    scan: Option<gpui::Task<()>>,
 }
 
 impl Outline {
@@ -29,15 +30,27 @@ impl Outline {
             return;
         }
         let now = Local::now();
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        for n in self.ws.tree.nodes() {
-            if n.text.len() >= 10 && n.text.contains('-') {
-                for d in markup::dates(&n.text) {
-                    *counts.entry(d.to_string()).or_default() += 1;
+        self.calendar = Some(Calendar { year: now.year(), month: now.month(), counts: HashMap::new(), scan: None });
+        let task = self.scan_nodes(
+            1,
+            |outline| outline.calendar.is_some(),
+            |counts: &mut HashMap<String, usize>, _, node, _| {
+                if node.text.len() >= 10 && node.text.contains('-') {
+                    for date in markup::dates(&node.text) {
+                        *counts.entry(date.to_string()).or_default() += 1;
+                    }
                 }
-            }
-        }
-        self.calendar = Some(Calendar { year: now.year(), month: now.month(), counts });
+            },
+            |outline, counts, cx| {
+                if let Some(calendar) = outline.calendar.as_mut() {
+                    calendar.counts = counts;
+                    calendar.scan = None;
+                    cx.notify();
+                }
+            },
+            cx,
+        );
+        self.calendar.as_mut().unwrap().scan = Some(task);
         cx.notify();
     }
 
