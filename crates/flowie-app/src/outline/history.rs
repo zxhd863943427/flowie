@@ -49,8 +49,15 @@ impl Outline {
         }
         let after = self.caret();
         let follow = after != before || (keep_caret && before.is_some_and(|c| self.row_on_screen(c.node)));
+        let patch_changes = if imports.is_none() && self.ws.tree.journal_slice().len() <= 2048 {
+            Some(self.ws.tree.journal_slice().to_vec())
+        } else {
+            None
+        };
         self.ws.commit_with_imports(before, after, imports);
-        self.refresh(true);
+        if !patch_changes.as_ref().is_some_and(|c| self.try_patch_changes(c, true)) {
+            self.refresh(true);
+        }
         if follow {
             self.follow_edit();
         }
@@ -61,8 +68,9 @@ impl Outline {
         self.see_around(id);
         let after = self.caret();
         self.ws.commit_typing(id, before, after);
-        if !self.query.is_empty() {
-            self.refresh(false);
+        self.heights.mark_dirty(id);
+        for m in self.ws.tree.mirrors_of(id) {
+            self.heights.mark_dirty(m);
         }
         cx.notify();
     }
@@ -111,19 +119,19 @@ impl Outline {
         if self.close_auxiliary_page(true, cx) {
             return;
         }
-        if let Some(caret) = self.ws.undo() {
-            self.after_history(caret, cx);
+        if let Some((caret, changes)) = self.ws.undo_with_changes() {
+            self.after_history(caret, changes, cx);
         }
     }
 
     pub fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(caret) = self.ws.redo() {
-            self.after_history(caret, cx);
+        if let Some((caret, changes)) = self.ws.redo_with_changes() {
+            self.after_history(caret, changes, cx);
         }
     }
 
     /// Update the view after the workspace has undone or redone a step.
-    fn after_history(&mut self, caret: Option<Caret>, cx: &mut Context<Self>) {
+    fn after_history(&mut self, caret: Option<Caret>, changes: Vec<flowie_core::tree::Change>, cx: &mut Context<Self>) {
         if !self.ws.tree.contains(self.zoom) {
             self.zoom = ROOT;
         }
@@ -133,16 +141,32 @@ impl Outline {
             Edit::new(Target::Text(c.node), c.offset.min(len))
         });
         // Make sure the caret's row is visible.
+        let mut uncollapsed = false;
         if let Some(Target::Text(id)) = self.edit_target() {
             for a in self.ws.tree.ancestors(id) {
                 if self.ws.tree.node(a).collapsed && self.ws.tree.is_ancestor(self.zoom, a) {
                     self.ws.tree.set_collapsed(a, false);
                     self.ws.tree.take_journal();
                     self.ws.persist();
+                    uncollapsed = true;
                 }
             }
         }
-        self.refresh(true);
+        for c in &changes {
+            let gone = match (&c.before, &c.after) {
+                (Some(_), None) => true,
+                (Some(b), Some(a)) => b.deleted_at.is_none() && a.deleted_at.is_some(),
+                _ => false,
+            };
+            if gone {
+                if let Some(b) = &c.before {
+                    self.ghosts.insert(b.id, b.clone());
+                }
+            }
+        }
+        if uncollapsed || !self.try_patch_changes(&changes, true) {
+            self.refresh(true);
+        }
         self.follow_edit();
         cx.notify();
     }

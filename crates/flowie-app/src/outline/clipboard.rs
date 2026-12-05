@@ -26,7 +26,15 @@ impl Outline {
 
     /// With a search filter on, the rows it shows (as real ids); `None` without one.
     pub fn filter_shown(&self) -> Option<HashSet<NodeId>> {
-        self.view_options().query.is_some().then(|| self.rows.iter().map(|r| self.ws.tree.resolve(r.id)).collect())
+        self.view_options().query.is_some().then(|| {
+            let mut shown = HashSet::new();
+            self.row_tree.borrow_mut().for_each_display(|_, e| {
+                if !e.d.leaving {
+                    shown.insert(self.ws.tree.resolve(e.d.row.id));
+                }
+            });
+            shown
+        })
     }
 
     /// Copy bullets with full fidelity for pasting inside Flowie, plus

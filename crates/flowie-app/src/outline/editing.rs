@@ -507,7 +507,7 @@ impl Outline {
         match self.edit_target() {
             Some(Target::Search) => {
                 self.set_query(String::new());
-                self.edit = self.rows.first().map(|r| Edit::new(Target::Text(r.id), 0));
+                self.edit = self.first_row().map(|r| Edit::new(Target::Text(r.id), 0));
             }
             Some(Target::Note(id)) => {
                 let len = self.ws.tree.node(id).text.len();

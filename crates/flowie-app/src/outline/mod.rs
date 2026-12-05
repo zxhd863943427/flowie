@@ -2,21 +2,26 @@
 
 mod blocks;
 mod clipboard;
-mod display;
+pub mod display;
 mod documents;
 mod editing;
-mod heights;
+pub mod height_wrap;
+pub mod heights;
 mod history;
 mod journal;
+pub mod layout_cache;
 mod navigation;
 mod render;
+pub mod row_tree;
 mod rows;
 mod selection;
 mod structure;
 
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 
-use flowie_core::{DisplayRow, NodeId, Row, ROOT};
+use flowie_core::{NodeId, ROOT};
 use flowie_doc::Workspace;
 use gpui::{actions, px, Bounds, Context, FocusHandle, ListAlignment, ListState, Pixels, TextLayout, Window};
 
@@ -208,9 +213,9 @@ pub struct Outline {
     window_place: Option<crate::app::window_place::Place>,
     pub hide_completed: bool,
     pub query: String,
-    pub rows: Vec<Row>,
-    pub display: Vec<DisplayRow>,
+    pub row_tree: Rc<RefCell<row_tree::RowTree>>,
     pub list: ListState,
+    pub(crate) view_tag: (NodeId, bool, bool),
     pub edit: Option<Edit>,
     pub block: Option<BlockSel>,
     pub anims: Anims,
@@ -259,10 +264,6 @@ pub struct Outline {
     /// Selectable read-only labels, keyed by name.
     pub labels: std::collections::HashMap<&'static str, gpui::Entity<crate::text::selectable::SelectableText>>,
     pub toast: Option<(String, Tween)>,
-    /// Row / display positions by id, rebuilt whenever `rows` / `display`
-    /// change, so per-row lookups during render are O(1).
-    row_pos: std::collections::HashMap<NodeId, usize>,
-    display_pos: std::collections::HashMap<NodeId, usize>,
     /// The one floating popover (references, hidden path levels).
     pub popover: crate::overlays::popover::PopoverState,
     /// Text removed by ⌃K, put back by ⌃Y (macOS keeps this apart from the clipboard).
@@ -325,6 +326,7 @@ impl Outline {
         if !ws.tree.contains(zoom) {
             zoom = ROOT;
         }
+        let row_tree = Rc::new(RefCell::new(row_tree::RowTree::new()));
         let mut this = Outline {
             focus: cx.focus_handle(),
             ws,
@@ -335,9 +337,9 @@ impl Outline {
             window_place: None,
             hide_completed,
             query: String::new(),
-            rows: Vec::new(),
-            display: Vec::new(),
+            row_tree: row_tree.clone(),
             list: ListState::new(0, ListAlignment::Top, px(600.)),
+            view_tag: (zoom, hide_completed, true),
             wheel: WheelScroll::default(),
             edit: None,
             block: None,
@@ -362,8 +364,6 @@ impl Outline {
             calendar: None,
             device_id: meta.iter().find(|(k, _)| k == "device").map(|(_, v)| v.clone()).unwrap_or_default(),
             toast: None,
-            row_pos: Default::default(),
-            display_pos: Default::default(),
             popover: Default::default(),
             menu: None,
             app_menu: None,
@@ -372,7 +372,7 @@ impl Outline {
             package_import: None,
             image_preview: None,
             follow_edit: 0,
-            heights: Default::default(),
+            heights: heights::Heights::with_row_tree(row_tree),
             whats_new_pending: None,
             save_error: None,
             load_error: None,
@@ -390,6 +390,7 @@ impl Outline {
             labels: Default::default(),
             config,
         };
+        this.heights.set_db_path(this.db_path.clone());
         if this.device_id.is_empty() {
             this.device_id = crate::settings::Author::new_id();
             this.set_meta("device", &this.device_id.clone());
@@ -402,7 +403,7 @@ impl Outline {
         }
         this.refresh(false);
         let top = this.restore_scroll();
-        if let Some(first) = top.or_else(|| this.rows.first().map(|r| r.id)) {
+        if let Some(first) = top.or_else(|| this.first_row().map(|r| r.id)) {
             this.edit = Some(Edit::new(Target::Text(first), this.ws.tree.node(first).text.len()));
         }
         let saved_place = meta.iter().find(|(k, _)| k == "window").and_then(|(_, v)| crate::app::window_place::Place::parse(v));

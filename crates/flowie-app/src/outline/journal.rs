@@ -12,7 +12,7 @@ impl Outline {
         self.commit_structure(None, cx);
         self.calendar = None;
         self.zoom_to(day, cx);
-        if let Some(first) = self.rows.first().map(|r| r.id) {
+        if let Some(first) = self.first_row().map(|r| r.id) {
             let len = self.ws.tree.node(first).text.len();
             self.start_edit(Target::Text(first), len, cx);
         }

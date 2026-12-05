@@ -207,7 +207,7 @@ impl Outline {
             BlockKind::Numbered => {
                 let parent = self.ws.tree.parent(id);
                 let sibs = self.ws.tree.children(parent);
-                let ix = sibs.iter().position(|s| *s == id).unwrap_or(0);
+                let ix = self.ws.tree.index_in_parent(id);
                 let mut n = 1;
                 for s in sibs[..ix].iter().rev() {
                     if self.ws.tree.node(*s).kind == BlockKind::Numbered {
@@ -249,7 +249,7 @@ impl Outline {
 
     /// A deleted row shrinking out (no interaction).
     fn render_ghost(&mut self, ix: usize) -> AnyElement {
-        let d = self.display[ix];
+        let Some(d) = self.display_at(ix) else { return div().into_any_element() };
         let real = self.ws.tree.resolve(d.row.id);
         let Some(node) = self.ghosts.get(&real) else { return div().into_any_element() };
         let theme = self.theme;
@@ -284,10 +284,9 @@ impl Outline {
 
     pub(super) fn render_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(ix) = ix.checked_sub(HEAD) else { return self.render_page_header(window, cx) };
-        if ix >= self.display.len() {
+        let Some(d) = self.display_at(ix) else {
             return self.render_footer(window, cx);
-        }
-        let d = self.display[ix];
+        };
         let id = d.row.id;
         let Some(node) = self.ws.tree.get(id) else { return self.render_ghost(ix) };
         let theme = self.theme;

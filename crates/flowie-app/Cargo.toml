@@ -14,6 +14,9 @@ path = "src/main.rs"
 # `shot.*` agent methods and a fixed window size, for scripts/screenshots.py. Not for releases.
 screenshots = []
 
+[dev-dependencies]
+tempfile = "3"
+
 [dependencies]
 gpui.workspace = true
 flowie-core.workspace = true

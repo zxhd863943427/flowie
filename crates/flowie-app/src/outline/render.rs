@@ -163,7 +163,7 @@ impl Outline {
     /// and the no-match hint of a search. Empty on Home.
     pub(super) fn render_page_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let title = self.render_title(window, cx);
-        let empty_hint = (self.rows.is_empty() && !self.query.is_empty())
+        let empty_hint = (self.row_count() == 0 && !self.query.is_empty())
             .then(|| div().px(px(PAD_X + 24.)).py_4().text_color(self.theme.muted).child(t!("outline.no_match", query = self.query)));
         div().children(title).children(empty_hint).into_any_element()
     }
@@ -269,9 +269,11 @@ impl Outline {
     fn top_row_path(&self) -> Vec<NodeId> {
         let view = self.list.viewport_bounds();
         let first = self.list.logical_scroll_top().item_ix.saturating_sub(HEAD);
-        let top_row = (first..self.display.len().min(first + 8))
+        let len = self.display_len();
+        let top_row = (first..len.min(first + 8))
             .find(|&ix| self.list.bounds_for_item(ix + HEAD).is_some_and(|b| b.bottom() > view.top()))
-            .map(|ix| self.ws.tree.resolve(self.display[ix].row.id))
+            .and_then(|ix| self.display_at(ix))
+            .map(|d| self.ws.tree.resolve(d.row.id))
             .filter(|r| self.ws.tree.contains(*r));
         let Some(row) = top_row else { return Vec::new() };
         let chain = self.ws.tree.ancestors(row);
@@ -417,6 +419,7 @@ impl Render for Outline {
             self.wheel.step(&self.list);
             self.watch_title_scroll(cx);
             self.update_heights(window);
+            self.schedule_layout_cache(window, cx);
             let wheel_target = cx.entity();
             div()
                 .relative()

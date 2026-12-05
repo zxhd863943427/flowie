@@ -9,7 +9,7 @@ impl Outline {
     /// The row above/below the given node in display order (None at the edges).
     pub(super) fn neighbor(&self, id: NodeId, delta: isize) -> Option<NodeId> {
         let ix = self.row_index(id)? as isize + delta;
-        (ix >= 0).then(|| self.rows.get(ix as usize).map(|r| r.id)).flatten()
+        (ix >= 0).then(|| self.row_at(ix as usize).map(|r| r.id)).flatten()
     }
 
     pub(super) fn char_col(&self) -> usize {
@@ -27,7 +27,7 @@ impl Outline {
         if let Some(e) = self.edit.as_mut() {
             if e.sel == (0..len) && matches!(e.target, Target::Text(_)) {
                 // Second ⌘A selects every visible bullet.
-                if let (Some(first), Some(last)) = (self.rows.first(), self.rows.last()) {
+                if let (Some(first), Some(last)) = (self.first_row(), self.last_row()) {
                     self.block = Some(BlockSel { anchor: first.id, head: last.id });
                     self.edit = None;
                 }
@@ -36,7 +36,7 @@ impl Outline {
                 e.reversed = false;
             }
             cx.notify();
-        } else if let (Some(first), Some(last)) = (self.rows.first(), self.rows.last()) {
+        } else if let (Some(first), Some(last)) = (self.first_row(), self.last_row()) {
             self.block = Some(BlockSel { anchor: first.id, head: last.id });
             cx.notify();
         }
@@ -62,7 +62,7 @@ impl Outline {
             Some(Target::Text(id)) => {
                 let prev = self.neighbor(id, -1).or_else(|| {
                     // From the first row, go up into the zoomed title.
-                    (self.zoom != ROOT && self.rows.first().map(|r| r.id) == Some(id)).then_some(self.zoom)
+                    (self.zoom != ROOT && self.first_row().map(|r| r.id) == Some(id)).then_some(self.zoom)
                 });
                 if let Some(prev) = prev {
                     let off = self.offset_for_col(prev, col);
@@ -93,7 +93,7 @@ impl Outline {
         let col = self.char_col();
         match self.edit_target() {
             Some(Target::Text(id)) => {
-                let next = if id == self.zoom { self.rows.first().map(|r| r.id) } else { self.neighbor(id, 1) };
+                let next = if id == self.zoom { self.first_row().map(|r| r.id) } else { self.neighbor(id, 1) };
                 if let Some(next) = next {
                     let off = self.offset_for_col(next, col);
                     self.start_edit(Target::Text(next), off, cx);
@@ -105,7 +105,7 @@ impl Outline {
                 }
             }
             Some(Target::Search) => {
-                if let Some(first) = self.rows.first().map(|r| r.id) {
+                if let Some(first) = self.first_row().map(|r| r.id) {
                     self.start_edit(Target::Text(first), 0, cx);
                 }
             }
@@ -164,7 +164,7 @@ impl Outline {
         let Some(b) = self.block else { return Vec::new() };
         let (Some(a), Some(h)) = (self.row_index(b.anchor), self.row_index(b.head)) else { return Vec::new() };
         let (lo, hi) = (a.min(h), a.max(h));
-        self.rows[lo..=hi].iter().map(|r| r.id).collect()
+        self.row_tree.borrow().live_range(lo, hi).into_iter().map(|r| r.id).collect()
     }
 
     /// Selected rows without those whose ancestor is also selected.

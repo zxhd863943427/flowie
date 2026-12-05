@@ -50,7 +50,7 @@ impl Outline {
         PageLocation {
             zoom: self.zoom,
             query: self.query.clone(),
-            top_row: scroll.item_ix.checked_sub(HEAD).and_then(|ix| self.display.get(ix)).map(|d| d.row.id),
+            top_row: scroll.item_ix.checked_sub(HEAD).and_then(|ix| self.display_at(ix)).map(|d| d.row.id),
             scroll,
         }
     }
@@ -90,7 +90,7 @@ impl Outline {
             .top_row
             .and_then(|id| self.display_index(id))
             .map(|ix| ix + HEAD)
-            .unwrap_or(location.scroll.item_ix.min(self.display.len() + HEAD));
+            .unwrap_or(location.scroll.item_ix.min(self.display_len() + HEAD));
         self.list.scroll_to(gpui::ListOffset { item_ix, offset_in_item: location.scroll.offset_in_item });
     }
 
@@ -109,7 +109,7 @@ impl Outline {
             return;
         }
         let scroll = self.list.logical_scroll_top();
-        match scroll.item_ix.checked_sub(HEAD).and_then(|ix| self.display.get(ix)) {
+        match scroll.item_ix.checked_sub(HEAD).and_then(|ix| self.display_at(ix)) {
             Some(d) => {
                 self.page_scrolls.insert(self.zoom, PageScroll { top_row: d.row.id, offset: scroll.offset_in_item });
             }
@@ -152,7 +152,7 @@ impl Outline {
         let target = if self.ws.tree.is_ancestor(id, came_from) && self.row_index(came_from).is_some() {
             Some(came_from)
         } else {
-            top.filter(|&t| self.row_index(t).is_some()).or_else(|| self.rows.first().map(|r| r.id))
+            top.filter(|&t| self.row_index(t).is_some()).or_else(|| self.first_row().map(|r| r.id))
         };
         match target {
             Some(t) => {
@@ -290,8 +290,14 @@ impl Outline {
         if q.is_empty() {
             return;
         }
-        let hits: Vec<NodeId> =
-            self.rows.iter().map(|r| r.id).filter(|id| q.matches(self.ws.tree.node(self.ws.tree.source(*id)))).collect();
+        let hits: Vec<NodeId> = self
+            .row_tree
+            .borrow_mut()
+            .collect_live_rows()
+            .into_iter()
+            .map(|r| r.id)
+            .filter(|id| q.matches(self.ws.tree.node(self.ws.tree.source(*id))))
+            .collect();
         if hits.is_empty() {
             return;
         }

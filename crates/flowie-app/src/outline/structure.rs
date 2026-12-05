@@ -69,7 +69,7 @@ impl Outline {
                 self.replace_edit_text(r, "\n", false, cx);
             }
             Some(Target::Search) => {
-                if let Some(first) = self.rows.first().map(|r| r.id) {
+                if let Some(first) = self.first_row().map(|r| r.id) {
                     let len = self.ws.tree.node(first).text.len();
                     self.start_edit(Target::Text(first), len, cx);
                 }
@@ -83,7 +83,7 @@ impl Outline {
         if let Some(b) = self.block {
             let len = self.ws.tree.node(b.head).text.len();
             self.start_edit(Target::Text(b.head), len, cx);
-        } else if let Some(first) = self.rows.first().map(|r| r.id) {
+        } else if let Some(first) = self.first_row().map(|r| r.id) {
             self.start_edit(Target::Text(first), 0, cx);
         } else {
             self.append_child_and_edit(cx);
@@ -165,7 +165,7 @@ impl Outline {
         let before = None;
         let fallback = ids.first().and_then(|f| {
             let ix = self.row_index(*f)?;
-            ix.checked_sub(1).and_then(|i| self.rows.get(i)).map(|r| r.id)
+            ix.checked_sub(1).and_then(|i| self.row_at(i)).map(|r| r.id)
         });
         let mut moved = 0;
         for &id in ids {
@@ -272,8 +272,8 @@ impl Outline {
         let Some(ix) = self.row_index(over) else { return };
         let below_half = pos.y > bounds.center().y;
         let gap = if below_half { ix + 1 } else { ix };
-        let above = gap.checked_sub(1).and_then(|i| self.rows.get(i)).copied();
-        let below = self.rows.get(gap).copied();
+        let above = gap.checked_sub(1).and_then(|i| self.row_at(i));
+        let below = self.row_at(gap);
         let max_d = above.map_or(0, |a| a.depth + 1);
         let min_d = below.map_or(0, |b| b.depth).min(max_d);
         let x = f32::from(pos.x - bounds.left()) - PAD_X;
