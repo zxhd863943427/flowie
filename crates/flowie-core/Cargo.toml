@@ -47,5 +47,9 @@ flowie-bench-support = { path = "../flowie-bench-support" }
 name = "large_outline"
 harness = false
 
+[[bench]]
+name = "date_search"
+harness = false
+
 [lints]
 workspace = true
