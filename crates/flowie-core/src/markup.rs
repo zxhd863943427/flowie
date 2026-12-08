@@ -643,9 +643,34 @@ pub fn date_len(s: &str) -> Option<usize> {
     (1..=max_day).contains(&day).then_some(10)
 }
 
+#[inline]
+fn is_yyyy_mm_dd_bytes(w: &[u8]) -> bool {
+    matches!(
+        w,
+        [y0, y1, y2, y3, b'-', m0, m1, b'-', d0, d1]
+            if y0.is_ascii_digit()
+                && y1.is_ascii_digit()
+                && y2.is_ascii_digit()
+                && y3.is_ascii_digit()
+                && m0.is_ascii_digit()
+                && m1.is_ascii_digit()
+                && d0.is_ascii_digit()
+                && d1.is_ascii_digit()
+    )
+}
+
+#[inline]
+pub fn contains_yyyy_mm_dd(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 10 {
+        return false;
+    }
+    s.match_indices('-').take_while(|&(d, _)| d + 6 <= b.len()).any(|(d, _)| d >= 4 && is_yyyy_mm_dd_bytes(&b[d - 4..d + 6]))
+}
+
 /// All ISO dates in `s`.
 pub fn dates(s: &str) -> Vec<&str> {
-    if s.len() < 10 || !s.contains('-') {
+    if !contains_yyyy_mm_dd(s) {
         return Vec::new();
     }
     parse(s).into_iter().filter(|r| r.kind == Kind::Date).map(|r| &s[r.range]).collect()
