@@ -182,6 +182,14 @@ impl OutlineSidebar {
         self.cache = None;
     }
 
+    #[cfg(feature = "debug-api")]
+    pub fn shot_scroll_ratio(&self, ratio: f32) {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let max_y = f32::from(handle.max_offset().y).max(0.0);
+        let y = -(max_y * ratio.clamp(0.0, 1.0));
+        handle.set_offset(gpui::point(handle.offset().x, px(y)));
+    }
+
     fn ensure_items(&mut self, tree: &Tree, zoom: NodeId) -> Rc<Vec<SidebarItem>> {
         self.sync_revealed_zoom(tree, zoom);
         let tree_id = tree.instance_id();

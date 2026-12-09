@@ -300,6 +300,19 @@ impl NodePage {
         cx.notify();
     }
 
+    #[cfg(feature = "debug-api")]
+    pub fn shot_query_page(&mut self, id: NodeId, page: usize, cx: &mut Context<Self>) -> Result<(usize, usize, usize, usize), String> {
+        let (expr, tree_nodes) = {
+            let s = self.session.read(cx);
+            let src = s.ws.tree.node(s.ws.tree.source(id));
+            let expr = markup::parse_inline_query(&src.text).ok_or_else(|| "bullet is not an inline query".to_string())?.to_string();
+            (expr, s.ws.tree.len())
+        };
+        self.set_inline_query_page(id, page, cx);
+        let view = self.eval_inline_query_page(id, &expr, cx);
+        Ok((view.page, view.page_count, view.all.len(), tree_nodes))
+    }
+
     pub(super) fn inline_query_metrics(&self, id: NodeId, cx: &App) -> Option<InlineQueryMetrics> {
         let (collapsed, expr) = {
             let s = self.session.read(cx);

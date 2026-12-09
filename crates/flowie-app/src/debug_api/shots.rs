@@ -209,6 +209,24 @@ impl AppShell {
                 Ok("zoomed".into())
             }
             "scroll" => {
+                if let Some(top_px) = p.get("px").and_then(Value::as_f64) {
+                    let drag = p.get("drag").and_then(Value::as_bool);
+                    self.page_host.update(cx, |ph, cx| {
+                        ph.node_page.update(cx, |np, cx| {
+                            np.shot_scroll_px(top_px, drag, cx);
+                        });
+                    });
+                    return Ok("scrolled".into());
+                }
+                if let Some(ratio) = p.get("ratio").and_then(Value::as_f64) {
+                    let drag = p.get("drag").and_then(Value::as_bool);
+                    self.page_host.update(cx, |ph, cx| {
+                        ph.node_page.update(cx, |np, cx| {
+                            np.shot_scroll_ratio(ratio as f32, drag, cx);
+                        });
+                    });
+                    return Ok("scrolled".into());
+                }
                 let id = self.agent_node(p, "id", cx)?;
                 let ok = self.page_host.update(cx, |ph, cx| {
                     ph.node_page.update(cx, |np, cx| {
@@ -224,6 +242,21 @@ impl AppShell {
                     return Err("that bullet isn't on this page".into());
                 }
                 Ok("scrolled".into())
+            }
+            "sidebar_scroll" => {
+                let ratio = f(p, "ratio")?;
+                self.page_host.update(cx, |ph, cx| {
+                    ph.sidebar.shot_scroll_ratio(ratio);
+                    cx.notify();
+                });
+                Ok("sidebar_scrolled".into())
+            }
+            "query_page" => {
+                let id = self.agent_node(p, "id", cx)?;
+                let page = p.get("page").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let (cur_page, page_count, total, tree_nodes) =
+                    self.page_host.update(cx, |ph, cx| ph.node_page.update(cx, |np, cx| np.shot_query_page(id, page, cx)))?;
+                Ok(json!({ "page": cur_page, "page_count": page_count, "total": total, "tree_nodes": tree_nodes }).to_string())
             }
             "caret" => {
                 let id = self.agent_node(p, "id", cx)?;

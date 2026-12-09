@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use flowie_core::{images::ImageDir, BlockKind, Item, Tree, ROOT};
@@ -54,6 +54,7 @@ pub struct ShotRequest {
     pub scale_factor: Option<f32>,
     pub chrome: Option<bool>,
     pub live: Option<bool>,
+    pub fast: Option<bool>,
     pub out_path: Option<PathBuf>,
 }
 
@@ -233,6 +234,78 @@ fn write_png(path: &Path, img: &RgbaImage) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| format!("failed to create directory `{}`: {e}", parent.display()))?;
     }
     img.save(path).map_err(|e| format!("failed to write PNG `{}`: {e}", path.display()))
+}
+
+struct AsyncPngPool {
+    tx: mpsc::SyncSender<(PathBuf, RgbaImage)>,
+    in_flight: Arc<(Mutex<usize>, Condvar)>,
+    first_error: Arc<Mutex<Option<String>>>,
+}
+
+impl AsyncPngPool {
+    fn global() -> &'static Self {
+        static ASYNC_PNG_POOL: OnceLock<AsyncPngPool> = OnceLock::new();
+        ASYNC_PNG_POOL.get_or_init(|| {
+            let (tx, rx) = mpsc::sync_channel::<(PathBuf, RgbaImage)>(24);
+            let rx = Arc::new(Mutex::new(rx));
+            let in_flight = Arc::new((Mutex::new(0usize), Condvar::new()));
+            let first_error = Arc::new(Mutex::new(None::<String>));
+            for _ in 0..6 {
+                let rx = Arc::clone(&rx);
+                let in_flight = Arc::clone(&in_flight);
+                let first_error = Arc::clone(&first_error);
+                std::thread::spawn(move || loop {
+                    let item = {
+                        let guard = rx.lock().expect("png worker rx lock");
+                        guard.recv()
+                    };
+                    let Ok((path, img)) = item else { break };
+                    if let Err(err) = write_png(&path, &img) {
+                        let mut slot = first_error.lock().expect("png first_error lock");
+                        if slot.is_none() {
+                            *slot = Some(err);
+                        }
+                    }
+                    let (lock, cvar) = &*in_flight;
+                    let mut count = lock.lock().expect("png in_flight lock");
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        cvar.notify_all();
+                    }
+                });
+            }
+            Self { tx, in_flight, first_error }
+        })
+    }
+
+    fn enqueue(&self, path: PathBuf, img: RgbaImage) {
+        let (lock, _) = &*self.in_flight;
+        *lock.lock().expect("png in_flight lock") += 1;
+        if self.tx.send((path, img)).is_err() {
+            let mut slot = self.first_error.lock().expect("png first_error lock");
+            if slot.is_none() {
+                *slot = Some("PNG worker channel disconnected".into());
+            }
+            let (lock, cvar) = &*self.in_flight;
+            let mut count = lock.lock().expect("png in_flight lock");
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                cvar.notify_all();
+            }
+        }
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        let (lock, cvar) = &*self.in_flight;
+        let mut count = lock.lock().expect("png in_flight lock");
+        while *count > 0 {
+            count = cvar.wait(count).expect("png flush wait");
+        }
+        if let Some(err) = self.first_error.lock().expect("png first_error lock").take() {
+            return Err(err);
+        }
+        Ok(())
+    }
 }
 
 fn resolve_shot_theme(theme_str: &str, cx: &App) -> Result<(ThemeMode, Option<(String, bool)>), String> {
@@ -670,11 +743,17 @@ pub fn handle_live_debug_rpc(shell: &Entity<AppShell>, method: &str, p: &Value, 
                             let t_render = Instant::now();
                             let img = window.render_to_image().map_err(|e| format!("live render_to_image failed: {e}"))?;
                             let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
-                            write_png(&out_path, &img)?;
+                            let width = img.width();
+                            let height = img.height();
+                            if req.fast == Some(true) {
+                                AsyncPngPool::global().enqueue(out_path.clone(), img);
+                            } else {
+                                write_png(&out_path, &img)?;
+                            }
                             Ok(ShotReport {
                                 path: out_path.display().to_string(),
-                                width: img.width(),
-                                height: img.height(),
+                                width,
+                                height,
                                 logical_width: f32::from(bounds.width),
                                 logical_height: f32::from(bounds.height),
                                 scale_factor,
@@ -700,6 +779,7 @@ pub fn handle_live_debug_rpc(shell: &Entity<AppShell>, method: &str, p: &Value, 
                 .and_then(|rep| serde_json::to_string_pretty(&rep).map_err(|e| e.to_string()));
             Some(res)
         }
+        "shot.flush_captures" => Some(AsyncPngPool::global().flush().map(|()| "flushed".into())),
         "shot.perf" | "flowie_debug_perf" => {
             let frames = p.get("frames").and_then(Value::as_u64).map(|n| n as usize).unwrap_or(20).clamp(1, 200);
             let nodes = p.get("nodes").and_then(Value::as_u64).map(|n| n as usize);

@@ -993,6 +993,35 @@ impl NodePage {
         cx.notify();
     }
 
+    #[cfg(feature = "debug-api")]
+    pub fn shot_scroll_ratio(&mut self, ratio: f32, drag: Option<bool>, cx: &mut Context<Self>) {
+        self.wheel.stop();
+        self.follow_edit = 0;
+        self.on_user_scroll();
+        let model = self.heights.scroll_model(&self.list, self.title_settle_suppressed.clone());
+        if let Some(d) = drag {
+            model.drag(d);
+        }
+        let frac = f64::from(ratio.clamp(0.0, 1.0));
+        model.set_top(model.max() * frac);
+        self.sync_scroll_top_row();
+        cx.notify();
+    }
+
+    #[cfg(feature = "debug-api")]
+    pub fn shot_scroll_px(&mut self, top_px: f64, drag: Option<bool>, cx: &mut Context<Self>) {
+        self.wheel.stop();
+        self.follow_edit = 0;
+        self.on_user_scroll();
+        let model = self.heights.scroll_model(&self.list, self.title_settle_suppressed.clone());
+        if let Some(d) = drag {
+            model.drag(d);
+        }
+        model.set_top(top_px.clamp(0.0, model.max()));
+        self.sync_scroll_top_row();
+        cx.notify();
+    }
+
     pub(super) fn outline_page_step(&self) -> f32 {
         super::heights::Heights::page_step(&self.list, 40.)
     }
