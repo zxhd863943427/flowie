@@ -4,6 +4,7 @@
 use flowie_core::{journal, markup, BlockKind, NodeId, Tree, ROOT};
 
 use super::{BulletView, Crumb, ImageView, IndexedPage, RowView};
+use crate::numbering::Numbering;
 use crate::Workspace;
 
 /// How much of a page's children's text goes into the index (characters).
@@ -38,26 +39,7 @@ pub(super) fn kind_name(kind: BlockKind) -> String {
     format!("{kind:?}").to_lowercase()
 }
 
-fn numbered_ordinal(tree: &Tree, id: NodeId, hide_completed: bool) -> u32 {
-    let real = tree.resolve(id);
-    let parent = tree.parent(real);
-    let sibs = tree.children(parent);
-    let ix = sibs.iter().position(|&x| x == real).unwrap_or(0);
-    let mut n = 1u32;
-    for &prev in sibs[..ix].iter().rev() {
-        if hide_completed && tree.content(prev).completed {
-            continue;
-        }
-        if tree.kind(prev) == BlockKind::Numbered {
-            n += 1;
-        } else {
-            break;
-        }
-    }
-    n
-}
-
-pub(super) fn row_view(ws: &Workspace, id: NodeId, depth: u16, hide_completed: bool) -> Option<RowView> {
+pub(super) fn row_view(ws: &Workspace, numbering: &mut Numbering, id: NodeId, depth: u16, hide_completed: bool) -> Option<RowView> {
     let tree = &ws.tree;
     let node = tree.get(id)?;
     let source = tree.content(id);
@@ -80,7 +62,7 @@ pub(super) fn row_view(ws: &Workspace, id: NodeId, depth: u16, hide_completed: b
         collapsed: node.collapsed,
         has_children: tree.has_children(source.id),
         is_mirror: node.mirror != ROOT,
-        number: if kind == BlockKind::Numbered { numbered_ordinal(tree, id, hide_completed) } else { 0 },
+        number: if kind == BlockKind::Numbered { numbering.number(tree, id, hide_completed) } else { 0 },
         image,
     })
 }

@@ -143,6 +143,10 @@ pub struct NodePage {
     pub search_sticky_nodes: NodeIdSet,
     pub search_field: Entity<TextField>,
     search_task: Option<gpui::Task<()>>,
+    /// Refines a large page's height estimates between frames (`refine_when_idle`).
+    refine_task: Option<gpui::Task<()>>,
+    /// Numbers of the numbered-list rows drawn at this revision.
+    numbering: flowie_doc::numbering::Numbering,
     last_completed_search: Option<navigation::CompletedSearch>,
     submit_search_when_ready: bool,
     pub search_open: bool,
@@ -153,6 +157,9 @@ pub struct NodePage {
     pub(crate) leaving_indices: Vec<usize>,
     /// Projected rows inside mirrors may share a source with an edited row.
     virtual_rows: Vec<NodeId>,
+    /// How many times the page read all its rows again (tests tell splices from refreshes).
+    #[cfg(test)]
+    full_refreshes: usize,
     pub(crate) display_pos: display::DisplayPos,
     pub list: ListState,
     pub edit: Option<Edit>,
@@ -179,12 +186,25 @@ pub struct NodePage {
     pub capsule_menu: Option<capsule::CapsuleMenu>,
     pub alias_editor: Option<capsule::AliasEditor>,
     pub expanded_backlinks: HashSet<NodeId>,
+    /// How many backlinks, and how many mirrors, the footer lists; "Show more" adds
+    /// [`footer::FOOTER_PAGE`].
+    pub(crate) footer_shown: usize,
+    /// The bullet the caret went into while it showed in the search results: it stays in them
+    /// while edited, though edits make it stop matching. A bullet the caret was already in when
+    /// the query changed gets no such pass.
+    pub(crate) search_keep: Option<NodeId>,
+    /// The footer's backlinks and mirrors in outline order, for the page and outline revision
+    /// they were read at.
+    footer_refs: Option<(footer::FooterKey, std::rc::Rc<footer::FooterRefs>)>,
     pub expanded_backlink_texts: HashSet<NodeId>,
     pub(crate) inline_query_pages: HashMap<NodeId, usize>,
     pub kill_buffer: String,
     pub wheel: WheelScroll,
     pub heights: Heights,
     pub follow_edit: u8,
+    /// A row to bring into view over the next frames, and how many frames are left: see
+    /// [`NodePage::reveal_followed`].
+    pub(crate) follow_row: Option<(NodeId, u8)>,
     /// Request the edited line once it has been laid out after text input.
     reveal_input_caret: bool,
     pub reading_mode: bool,
@@ -291,7 +311,7 @@ impl NodePage {
                 for qid in query_sources {
                     this.heights.invalidate_row(qid);
                 }
-                this.refresh(true, cx);
+                this.refilter(true, cx);
                 cx.notify();
             }
             SessionEvent::WorkspaceReset => {
@@ -310,6 +330,7 @@ impl NodePage {
                 this.capsule_menu = None;
                 this.alias_editor = None;
                 this.expanded_backlinks.clear();
+                this.footer_shown = footer::FOOTER_PAGE;
                 this.expanded_backlink_texts.clear();
                 this.inline_query_pages.clear();
                 this.block = None;
@@ -374,6 +395,8 @@ impl NodePage {
             search_sticky_nodes: NodeIdSet::default(),
             search_field,
             search_task: None,
+            refine_task: None,
+            numbering: Default::default(),
             last_completed_search: None,
             submit_search_when_ready: false,
             search_open: false,
@@ -382,6 +405,8 @@ impl NodePage {
             display: Vec::new(),
             leaving_indices: Vec::new(),
             virtual_rows: Vec::new(),
+            #[cfg(test)]
+            full_refreshes: 0,
             display_pos: display::DisplayPos::default(),
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             edit: None,
@@ -406,12 +431,16 @@ impl NodePage {
             capsule_menu: None,
             alias_editor: None,
             expanded_backlinks: HashSet::new(),
+            footer_shown: footer::FOOTER_PAGE,
+            search_keep: None,
+            footer_refs: None,
             expanded_backlink_texts: HashSet::new(),
             inline_query_pages: HashMap::new(),
             kill_buffer: String::new(),
             wheel: WheelScroll::default(),
             heights: Heights::default(),
             follow_edit: 0,
+            follow_row: None,
             reveal_input_caret: false,
             reading_mode: false,
             ephemeral: false,
@@ -518,6 +547,9 @@ impl NodePage {
         let next = edit.as_ref().map(|e| e.target);
         let node = edit.as_ref().map(|e| e.target.node());
         self.reveal_input_caret = false;
+        if node.is_some() && !self.query.is_empty() {
+            self.search_keep = node;
+        }
         self.edit = edit;
         if self.edit.is_some() {
             self.block = None;
@@ -580,7 +612,8 @@ impl NodePage {
     pub fn commit_structure(&mut self, before: Option<Caret>, keep_caret: bool, cx: &mut Context<Self>) {
         let (removed, local_changes) = self.session.update(cx, |s, _| {
             let removed = s.ws.tree.journal_removed();
-            let local_changes = (self.search_task.is_none() && s.ws.tree.journal().len() <= 32).then(|| s.ws.tree.journal().to_vec());
+            let local_changes = (self.search_task.is_none() && s.ws.tree.journal().len() <= display::MAX_SPLICED_CHANGES)
+                .then(|| s.ws.tree.journal().to_vec());
             (removed, local_changes)
         });
         for n in removed {
@@ -594,7 +627,7 @@ impl NodePage {
         });
         if !self.query.is_empty() {
             if let Some(changes) = local_changes {
-                if !self.try_incremental_search_refresh(&changes, cx) {
+                if !self.try_incremental_search_refresh(&changes, &[], true, cx) {
                     self.refresh(true, cx);
                 }
             } else if self.search_task.is_some() {
@@ -766,14 +799,37 @@ impl NodePage {
             }
             self.heights.sync_revision(rev, content_rev);
             cx.emit(PageEvent::StateInvalidated);
-        } else {
-            self.refresh(animate, cx);
+        } else if !self.query.is_empty() && !outcome.structure_changed && !focus_needs_refresh && self.zoom == old_zoom {
+            // In search results a text change can make a row match or stop matching.
+            for &id in &outcome.changed_ids {
+                self.heights.invalidate_row(id);
+            }
+            self.refresh_search_rows(&outcome.changed_ids, animate, cx);
+        } else if focus_needs_refresh || !self.splice_external(outcome, animate, cx) {
+            self.refilter(animate, cx);
         }
         if follow_focus.is_some() {
             self.follow_edit();
         }
         self.seed_pending_rename(self.edit_target(), cx);
         cx.notify();
+    }
+
+    /// Splice in rows another page, the agent, an import or another device changed, from the
+    /// changes the outcome lists, rather than read the whole page again. Returns whether it did.
+    fn splice_external(&mut self, outcome: &flowie_doc::Outcome, animate: bool, cx: &mut Context<Self>) -> bool {
+        let Some(changes) = outcome.changes.as_deref() else { return false };
+        let spliced = if self.query.is_empty() {
+            self.try_incremental_outline_refresh(changes, animate, cx)
+        } else {
+            self.search_task.is_none() && self.try_incremental_search_refresh(changes, &outcome.changed_ids, false, cx)
+        };
+        if spliced {
+            for &id in &outcome.changed_ids {
+                self.heights.invalidate_row(id);
+            }
+        }
+        spliced
     }
 
     fn on_history_applied(
@@ -832,12 +888,16 @@ impl NodePage {
             }
             self.heights.sync_revision(rev, content_rev);
         } else if !self.query.is_empty() {
-            self.filter_rows(cx);
+            let spliced = self.search_task.is_none()
+                && applied_changes.is_some_and(|changes| self.try_incremental_search_refresh(changes, &outcome.changed_ids, true, cx));
+            if !spliced {
+                self.filter_rows_keeping(false, cx);
+            }
         } else if let Some(changes) = applied_changes {
             if !self.try_incremental_outline_refresh(changes, true, cx) {
                 self.refresh(true, cx);
             }
-        } else {
+        } else if !self.splice_external(outcome, true, cx) {
             self.refresh(true, cx);
         }
 
@@ -1176,7 +1236,7 @@ impl Page for NodePage {
                     let applied = {
                         let s = self.session.read(cx);
                         let ch = s.ws.history.redo_changes();
-                        (ch.len() <= 32).then(|| ch.to_vec())
+                        (ch.len() <= display::MAX_SPLICED_CHANGES).then(|| ch.to_vec())
                     };
                     self.apply_own_history(caret, &outcome, applied.as_deref(), cx);
                 }
@@ -1186,7 +1246,7 @@ impl Page for NodePage {
                     let applied = {
                         let s = self.session.read(cx);
                         let ch = s.ws.history.undo_changes();
-                        (ch.len() <= 32).then(|| ch.to_vec())
+                        (ch.len() <= display::MAX_SPLICED_CHANGES).then(|| ch.to_vec())
                     };
                     self.apply_own_history(caret, &outcome, applied.as_deref(), cx);
                 }
@@ -1447,11 +1507,12 @@ impl Render for NodePage {
             .children(capsule_menu_el)
             .children(alias_editor_el);
 
-        let is_anim = self.is_animating() || self.is_drag_auto_scrolling(cx) || self.needs_height_refinement(cx);
+        let is_anim = self.is_animating() || self.is_drag_auto_scrolling(cx);
         if is_anim {
             window.request_animation_frame();
         }
         self.follow_edit_frame();
+        self.follow_row_frame();
         root
     }
 }

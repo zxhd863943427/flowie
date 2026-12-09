@@ -12,6 +12,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use ureq;
+
 use crate::engine::{Backend, ChangeBatch, SaveResult};
 use crate::wire::{Envelope, ModifyRequest, ModifyResponse};
 
@@ -36,6 +38,15 @@ impl ureq::TlsConnector for SharedTls {
     fn connect(&self, dns_name: &str, io: Box<dyn ureq::ReadWrite>) -> Result<Box<dyn ureq::ReadWrite>, ureq::Error> {
         self.0.connect(dns_name, io)
     }
+}
+
+/// Build a blocking `ureq::Agent` wired with the platform's native TLS roots.
+pub fn agent(connect_timeout: Duration, read_timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .tls_connector(Arc::new(SharedTls(tls::connector())))
+        .timeout_connect(connect_timeout)
+        .timeout_read(read_timeout)
+        .build()
 }
 
 /// One outline (zone) on a self-hosted server.

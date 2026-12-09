@@ -175,7 +175,7 @@ impl NodePage {
                     }
                     if let Some(changed_ids) = tree.recent_records_since(memo.content_rev) {
                         let structure_changed = memo.structure_rev != structure_rev;
-                        let mut seen = NodeIdSet::with_capacity_and_hasher(changed_ids.len(), Default::default());
+                        let mut seen = NodeIdSet::default();
                         let mut scratch = flowie_core::search::SearchScratch::default();
                         let mut invariant = true;
                         for nid in changed_ids {
@@ -641,26 +641,8 @@ impl NodePage {
             let src_id = s.ws.tree.source(id);
             let src = s.ws.tree.node(src_id);
             let kind = src.kind;
-            let number = if kind == BlockKind::Numbered {
-                let real = s.ws.tree.resolve(id);
-                let parent = s.ws.tree.parent(real);
-                let sibs = s.ws.tree.children(parent);
-                let ix = s.ws.tree.index_in_parent(real);
-                let mut n = 1;
-                for prev in sibs[..ix].iter().rev() {
-                    if s.hide_completed && s.ws.tree.content(*prev).completed {
-                        continue;
-                    }
-                    if s.ws.tree.kind(*prev) == BlockKind::Numbered {
-                        n += 1;
-                    } else {
-                        break;
-                    }
-                }
-                Some(n)
-            } else {
-                None
-            };
+            let number =
+                if kind == BlockKind::Numbered { Some(self.numbering.number(&s.ws.tree, id, s.hide_completed) as usize) } else { None };
             (kind, node.mirror != ROOT, src.completed, s.ws.tree.has_children(src_id), node.collapsed, number, s.unread(id).is_some())
         };
         let base = div()

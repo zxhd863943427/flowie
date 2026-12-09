@@ -24,6 +24,11 @@ pub fn quick_find(tree: &Tree, query: &str, limit: usize, exclude: &[NodeId]) ->
     scan.finish().0
 }
 
+const _: fn() = || {
+    fn send<T: Send + 'static>() {}
+    send::<QuickFind>();
+};
+
 enum ScanState {
     Init,
     Direct { cursor: OutlineCursor, excluded_depth: Option<usize> },
@@ -94,15 +99,9 @@ impl QuickFind {
         qf
     }
 
-    /// Process at most `budget` nodes. Restart if the tree changes between batches.
-    pub fn advance(&mut self, tree: &Tree, budget: usize) -> bool {
-        if matches!(self.state, ScanState::Done) {
-            return true;
-        }
-        if (self.exclude_root || self.limit == 0) && (self.exact.is_none() || self.label_exists) {
-            self.state = ScanState::Done;
-            return true;
-        }
+    /// Pick how to scan: the outline's cached flat corpus (prepared or patched here) on a
+    /// large outline, otherwise the outline itself. [`advance`](Self::advance) does this first.
+    pub fn prepare(&mut self, tree: &Tree) {
         if matches!(self.state, ScanState::Init) {
             self.state = if tree.len() >= FLAT_CORPUS_THRESHOLD {
                 match get_quick_corpus(tree) {
@@ -113,9 +112,38 @@ impl QuickFind {
                 ScanState::Direct { cursor: OutlineCursor::below(ROOT), excluded_depth: None }
             };
         }
+    }
 
+    /// Whether the rest of a [`prepare`](Self::prepare)d scan reads only its corpus, not the
+    /// tree, so [`advance_detached`](Self::advance_detached) can run it on another thread.
+    pub fn is_detached(&self) -> bool {
+        matches!(self.state, ScanState::Corpus { .. } | ScanState::Done) && !self.has_exclude
+    }
+
+    /// [`advance`](Self::advance) for a scan that [`is_detached`](Self::is_detached).
+    pub fn advance_detached(&mut self, budget: usize) -> bool {
+        assert!(self.is_detached(), "a quick find that reads the tree needs it");
+        self.advance_in(None, budget)
+    }
+
+    /// Process at most `budget` nodes. Restart if the tree changes between batches.
+    pub fn advance(&mut self, tree: &Tree, budget: usize) -> bool {
+        self.prepare(tree);
+        self.advance_in(Some(tree), budget)
+    }
+
+    fn advance_in(&mut self, tree: Option<&Tree>, budget: usize) -> bool {
+        let excluded = |exclude: &NodeIdSet, id| tree.is_some_and(|t| is_excluded_ancestor(t, id, exclude));
+        if matches!(self.state, ScanState::Done) {
+            return true;
+        }
+        if (self.exclude_root || self.limit == 0) && (self.exact.is_none() || self.label_exists) {
+            self.state = ScanState::Done;
+            return true;
+        }
         let done = match &mut self.state {
             ScanState::Direct { cursor, excluded_depth } => {
+                let tree = tree.expect("an outline walk reads the tree");
                 let mut finished = false;
                 for _ in 0..budget {
                     let Some((id, depth)) = cursor.next(tree) else {
@@ -203,7 +231,7 @@ impl QuickFind {
                         if self.best.len() == self.limit && candidate >= *self.best.peek().unwrap() {
                             continue;
                         }
-                        if self.has_exclude && is_excluded_ancestor(tree, e.id, &self.exclude) {
+                        if self.has_exclude && excluded(&self.exclude, e.id) {
                             continue;
                         }
                         if self.best.len() < self.limit {
@@ -256,7 +284,7 @@ impl QuickFind {
                         if self.words.len() > 1 && !self.words[1..].iter().all(|w| w.contains_in(text, &mut self.scratch, &mut folded)) {
                             continue;
                         }
-                        if self.has_exclude && is_excluded_ancestor(tree, e.id, &self.exclude) {
+                        if self.has_exclude && excluded(&self.exclude, e.id) {
                             continue;
                         }
                         let candidate = (base_score - 10_000, e.id);
@@ -266,7 +294,7 @@ impl QuickFind {
                             }
                         }
                     } else if self.words.is_empty() {
-                        if self.has_exclude && is_excluded_ancestor(tree, e.id, &self.exclude) {
+                        if self.has_exclude && excluded(&self.exclude, e.id) {
                             continue;
                         }
                         let candidate = (base_score, e.id);
@@ -291,7 +319,7 @@ impl QuickFind {
                         if self.best.len() == self.limit && candidate >= *self.best.peek().unwrap() {
                             continue;
                         }
-                        if self.has_exclude && is_excluded_ancestor(tree, e.id, &self.exclude) {
+                        if self.has_exclude && excluded(&self.exclude, e.id) {
                             continue;
                         }
                         if self.best.len() < self.limit {
@@ -460,6 +488,13 @@ mod tests {
                 while !corpus.advance(tree, budget) {}
                 assert_eq!(corpus.finish(), want, "corpus mismatch for q={query:?} limit={limit} budget={budget}");
             }
+            let mut detached = QuickFind::new(tree, query, limit, exclude, check_label);
+            detached.prepare(tree);
+            assert_eq!(detached.is_detached(), exclude.is_empty(), "q={query:?} exclude={exclude:?}");
+            if detached.is_detached() {
+                while !detached.advance_detached(7) {}
+                assert_eq!(detached.finish(), want, "detached mismatch for q={query:?} limit={limit}");
+            }
             if !check_label {
                 assert_eq!(quick_find(tree, query, limit, exclude), want.0, "quick_find mismatch for q={query:?}");
             }
@@ -545,6 +580,23 @@ mod tests {
         }
         assert_agrees(&t, "ExactTieWhale", 15, &[], true);
         assert_agrees(&t, "ExactTieWhale", 40, &[], false);
+
+        // Hundreds of bullets edited across several palette uses, and a subtree of more than
+        // 64 bullets moved, still patch the same base.
+        let base_before = Arc::as_ptr(&get_quick_corpus(&t).unwrap().base);
+        let filler: Vec<NodeId> = t.children(container).to_vec();
+        for (round, chunk) in filler[..600].chunks(100).enumerate() {
+            for (i, &id) in chunk.iter().enumerate() {
+                t.set_text(id, &format!("Overlay whale {round} {i}"));
+            }
+            let corpus = get_quick_corpus(&t).unwrap();
+            assert_eq!(Arc::as_ptr(&corpus.base), base_before, "round {round} must patch the base");
+        }
+        assert!(t.move_to(tie_parent, container, 0));
+        assert_eq!(Arc::as_ptr(&get_quick_corpus(&t).unwrap().base), base_before, "a wide move must patch the base");
+        for q in ["overlay whale", "overlay whale 3", "ExactTieWhale", "whale", "Ordinary bullet 7"] {
+            assert_agrees(&t, q, 40, &[], true);
+        }
         let _ = child_of_added;
     }
 }

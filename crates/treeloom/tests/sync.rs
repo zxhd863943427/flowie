@@ -6,8 +6,8 @@ use proptest::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use treeloom::{
-    later, lost_reg, merge_extra, merge_reg, merge_reg_map, sync_once, Engine, Hlc, HlcClock, JsonRecordCodec, MemoryServer, RecordStore,
-    Reg, SyncRecord,
+    later, lost_reg, merge_extra, merge_reg, merge_reg_map, sync_once, ChangeBatch, Engine, Envelope, Hlc, HlcClock, JsonRecordCodec,
+    MemoryServer, RecordStore, Reg, SyncRecord,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,6 +63,7 @@ struct MemDocStore {
     cursor: Option<String>,
     lost: Vec<(u64, String, String)>,
     clock: HlcClock,
+    applies: usize,
 }
 
 impl MemDocStore {
@@ -97,6 +98,7 @@ impl RecordStore<u64, DocRecord> for MemDocStore {
     }
 
     fn apply(&mut self, records: Vec<DocRecord>) {
+        self.applies += 1;
         for rec in records {
             if let Some(r) = &rec.text {
                 self.clock.observe(r.at);
@@ -172,6 +174,36 @@ fn engine_sync_once_preserves_lost_text_on_conflict() {
     assert!(!a.records.contains_key(&1) && !b.records.contains_key(&1));
     assert_eq!(a.purged, b.purged);
     assert_eq!(a.bases[&1].1.text.as_ref().unwrap().v, "from b");
+}
+
+#[test]
+fn a_fetched_batch_reaches_the_store_in_one_apply() {
+    let codec = JsonRecordCodec::<u64>::new("doc");
+    let mut store = MemDocStore::new(1);
+    let mut engine: Engine<u64, DocRecord> = Engine::new();
+    let doc = |id: u64, text: &str, millis: i64| DocRecord {
+        id,
+        text: Some(Reg::new(text.to_string(), Hlc { wall: millis as u64, counter: 0, actor: 9 })),
+        tags: BTreeMap::new(),
+        removed: None,
+        extra: Map::new(),
+    };
+    let env =
+        |rec: &DocRecord, etag: &str| Envelope::from_payload("doc".to_string(), rec.id.to_string(), Some(etag.to_string()), rec).unwrap();
+    let records = vec![env(&doc(1, "first", 1000), "1"), env(&doc(2, "other", 1000), "2"), env(&doc(1, "second", 2000), "3")];
+    let ids = engine.on_fetched(&mut store, &codec, ChangeBatch { records, cursor: "3".into(), more: false });
+
+    assert_eq!(ids, [1, 2, 1]);
+    assert_eq!(store.applies, 1, "one apply for the whole batch");
+    assert_eq!(store.records[&1].text.as_ref().unwrap().v, "second");
+    assert_eq!(store.records[&2].text.as_ref().unwrap().v, "other");
+    assert_eq!(store.bases[&1].0, "3", "the newest version is the base");
+    assert_eq!(store.cursor.as_deref(), Some("3"));
+
+    // The same versions again are echoes: nothing reaches the store.
+    let records = vec![env(&doc(1, "second", 2000), "3"), env(&doc(2, "other", 1000), "2")];
+    assert!(engine.on_fetched(&mut store, &codec, ChangeBatch { records, cursor: "3".into(), more: false }).is_empty());
+    assert_eq!(store.applies, 1);
 }
 
 fn arb_hlc() -> impl Strategy<Value = Hlc> {

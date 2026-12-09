@@ -16,8 +16,8 @@ use wasm_bindgen::JsCast;
 
 use crate::i18n::t;
 use crate::platform::{
-    web_os_from_ua, OpenSpec, Os, PickedFile, PlatformCapabilities, PlatformError, PlatformHost, SaveSpec, SaveTarget, WindowFrameStyle,
-    MONO_FONT,
+    web_os_from_ua, OpenSpec, Os, PickedFile, PlatformCapabilities, PlatformError, PlatformHost, SaveSpec, SaveTarget, UpdateKind,
+    WindowFrameStyle, MONO_FONT,
 };
 
 thread_local! {
@@ -57,6 +57,14 @@ pub fn web_os() -> Os {
     })
 }
 
+pub fn is_official_host() -> bool {
+    let Some(host) = web_sys::window().and_then(|w| w.location().hostname().ok()) else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    host == "flowie.org" || host.ends_with(".flowie.org")
+}
+
 pub fn is_mac_like() -> bool {
     web_os() == Os::Mac
 }
@@ -88,6 +96,7 @@ impl WebPlatformHost {
             supports_global_hotkey: false,
             supports_close_action_setting: false,
             supports_window_frame: false,
+            update_kind: if is_official_host() { UpdateKind::Web } else { UpdateKind::None },
             mono_font: MONO_FONT,
             os_display_name: "Browser",
             file_manager_name: t!("settings.about.file_manager_other"),

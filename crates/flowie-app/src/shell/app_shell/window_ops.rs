@@ -15,6 +15,7 @@ use crate::overlays::format_menu::FormatMenu;
 use crate::overlays::image_preview::ImagePreviewModal;
 #[cfg(feature = "debug-api")]
 use crate::overlays::palette::PaletteModal;
+use crate::overlays::update_dialog::UpdateDialog;
 use crate::platform;
 use crate::share::export::PackageExportModal;
 use crate::share::import::PackageImportModal;
@@ -265,6 +266,21 @@ impl AppShell {
             }
             PendingWindowOp::PromptSaveExport { file_name, mime, bytes, extra_images } => {
                 self.spawn_save_export(file_name, mime, bytes, extra_images, cx);
+            }
+            PendingWindowOp::OpenUpdateDialog(release) => {
+                if !self.overlays.read(cx).is_update_dialog_open() {
+                    let modal = cx.new(|cx| {
+                        UpdateDialog::new(
+                            self.updater.clone(),
+                            release,
+                            crate::pages::whats_new::running_version(),
+                            self.config.clone(),
+                            window,
+                            cx,
+                        )
+                    });
+                    self.overlays.update(cx, |ov, cx| ov.push_update_dialog(modal, cx));
+                }
             }
             PendingWindowOp::RestorePageFocus => {
                 self.page_host.update(cx, |ph, cx| ph.focus_active(window, cx));

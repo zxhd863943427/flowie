@@ -282,6 +282,12 @@ impl AppShell {
                     cx.quit();
                 }
             }
+            OverlayAction::UpdateInstall(release) => {
+                self.updater.update(cx, |u, cx| u.start_install(release.clone(), cx));
+            }
+            OverlayAction::UpdateSkip(version) => {
+                self.updater.update(cx, |u, cx| u.skip_version(version.clone(), cx));
+            }
             OverlayAction::Toast(msg) => self.show_toast(msg.clone(), cx),
             OverlayAction::ClosedAll => {
                 self.pending_ops.push(PendingWindowOp::RestorePageFocus);

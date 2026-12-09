@@ -285,9 +285,20 @@ pub enum SyncWrite {
     ForgetCursor(String),
 }
 
+impl SyncWrite {
+    /// Whether it touches no table a record write does (`outbox`, records, removals), so it
+    /// can be written in the same transaction as records queued before or after it.
+    pub fn commutes_with_records(&self) -> bool {
+        matches!(
+            self,
+            SyncWrite::Base(..) | SyncWrite::Cursor { .. } | SyncWrite::Lost { .. } | SyncWrite::Unlost { .. } | SyncWrite::ForgetCursor(_)
+        )
+    }
+}
+
 pub fn write_sync(conn: &Connection, write: &SyncWrite) -> rusqlite::Result<()> {
     match write {
-        SyncWrite::Sent(id) => conn.execute("DELETE FROM outbox WHERE id = ?1", params![id]),
+        SyncWrite::Sent(id) => conn.prepare_cached("DELETE FROM outbox WHERE id = ?1")?.execute(params![id]),
         SyncWrite::Lost { id, field, value, at } => {
             conn.execute("INSERT INTO lost (id, field, value, at) VALUES (?1, ?2, ?3, ?4)", params![id, field, value, at])
         }
@@ -295,10 +306,11 @@ pub fn write_sync(conn: &Connection, write: &SyncWrite) -> rusqlite::Result<()> 
             "DELETE FROM lost WHERE rowid = (SELECT rowid FROM lost WHERE id = ?1 AND field = ?2 AND value = ?3 AND at = ?4 LIMIT 1)",
             params![id, field, value, at],
         ),
-        SyncWrite::Base(id, etag, record) => conn.execute(
-            "INSERT INTO bases (id, etag, record) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET etag = ?2, record = ?3",
-            params![id, etag, record],
-        ),
+        SyncWrite::Base(id, etag, record) => conn
+            .prepare_cached(
+                "INSERT INTO bases (id, etag, record) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET etag = ?2, record = ?3",
+            )?
+            .execute(params![id, etag, record]),
         SyncWrite::Cursor { remote, cursor } => conn.execute(
             "INSERT INTO sync_state (remote, cursor) VALUES (?1, ?2) ON CONFLICT(remote) DO UPDATE SET cursor = ?2",
             params![remote, cursor.as_bytes()],
@@ -326,8 +338,17 @@ pub fn load_purged(conn: &Connection) -> rusqlite::Result<Vec<(NodeId, Hlc)>> {
 
 /// Save tree changes in one transaction: the records, removals, and what sync has to send.
 pub fn write_batch(conn: &mut Connection, dirty: &Dirty, meta: &[(String, String)]) -> rusqlite::Result<()> {
+    write_batch_with_sync(conn, dirty, meta, &[])
+}
+
+/// [`write_batch`], then sync writes that commute with it
+/// ([`SyncWrite::commutes_with_records`]), in the same transaction.
+pub fn write_batch_with_sync(conn: &mut Connection, dirty: &Dirty, meta: &[(String, String)], sync: &[SyncWrite]) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     write_nodes_tx(&tx, dirty, meta)?;
+    for write in sync {
+        write_sync(&tx, write)?;
+    }
     tx.commit()
 }
 

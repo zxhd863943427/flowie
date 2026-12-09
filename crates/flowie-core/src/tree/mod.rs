@@ -29,7 +29,7 @@ mod id;
 mod node;
 mod ops;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::hlc::{Clocks, Hlc, HlcClock, Reg, ALL_REGS, REMOVED};
@@ -41,7 +41,10 @@ pub use node::{now_millis, set_clock, system_millis, BlockKind, Clock, Node, Nod
 /// How long a deleted subtree stays in the Trash before it is deleted for good.
 pub const TRASH_DAYS: i64 = 30;
 
-const RECENT_RECORDS_CAP: usize = 256;
+/// Most records changed since the last full reindex that [`Tree::recent_records_since`] keeps;
+/// each is kept once, at its latest change, so a reader that fell behind patches what changed
+/// instead of reading everything again.
+const RECENT_RECORDS_CAP: usize = 1 << 16;
 static NEXT_TREE_ID: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
@@ -265,8 +268,13 @@ pub struct Tree {
     structure_rev: u64,
     /// Bumped on any non-fold content or structural mutation (untouched by `set_collapsed`).
     content_rev: u64,
-    /// Bounded log `(content_rev, NodeId, reparented_subtree)` of recently modified/flipped records (capped at 256).
-    recent_records: VecDeque<(u64, NodeId, bool)>,
+    /// Records modified or reachability-flipped, by the `content_rev` of their latest change
+    /// (each once; at most `RECENT_RECORDS_CAP`).
+    recent_records: BTreeMap<u64, NodeId>,
+    /// Where each record sits in `recent_records`.
+    recent_at: NodeIdMap<u64>,
+    /// The `content_rev` at which a record with children last moved to another parent.
+    recent_reparented: NodeIdMap<u64>,
     /// Minimum `content_rev` baseline for which `recent_records` is still complete.
     recent_floor_rev: u64,
     /// Virtual row id -> real node id (rows inside mirrors).
@@ -279,6 +287,11 @@ pub struct Tree {
     /// For the outbox: which synced fields of each record changed since the last
     /// `take_dirty` (`hlc::Reg::bit`s, or `hlc::REMOVED`).
     unsent: NodeIdMap<u16>,
+    /// What records from other devices changed since the last `take_remote_changes`.
+    remote: RemoteChanges,
+    /// How many times the derived layer was rebuilt whole.
+    #[cfg(test)]
+    reindexes: usize,
 }
 
 impl Default for Tree {
@@ -295,15 +308,57 @@ impl Default for Tree {
             revision: 0,
             structure_rev: 0,
             content_rev: 0,
-            recent_records: VecDeque::new(),
+            recent_records: BTreeMap::new(),
+            recent_at: NodeIdMap::default(),
+            recent_reparented: NodeIdMap::default(),
             recent_floor_rev: 0,
             virtuals: NodeIdMap::default(),
             clock: HlcClock::default(),
             purged: NodeIdMap::default(),
             unsent: NodeIdMap::default(),
+            remote: RemoteChanges::default(),
+            #[cfg(test)]
+            reindexes: 0,
         }
     }
 }
+
+/// What records from other devices changed (`Tree::apply_remote`), as the changes a local
+/// edit journals, so a view can update only those rows. Kept until taken, up to a bound.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct RemoteChanges {
+    /// One change per field that changed, plus creations and removals.
+    pub changes: Vec<Change>,
+    /// Whether more changed than `changes` says: what settles the tree (children order,
+    /// cycles, revivals, reachability) was derived again, or too much came to list. Read
+    /// everything again.
+    pub resettled: bool,
+}
+
+impl RemoteChanges {
+    /// Whether nothing changed.
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty() && !self.resettled
+    }
+
+    fn note(&mut self, change: impl FnOnce() -> Vec<Change>) {
+        if self.resettled {
+            return;
+        }
+        self.changes.extend(change());
+        if self.changes.len() > REMOTE_CHANGES_CAP {
+            self.resettle();
+        }
+    }
+
+    fn resettle(&mut self) {
+        self.changes = Vec::new();
+        self.resettled = true;
+    }
+}
+
+/// How many remote changes [`RemoteChanges`] lists before it only says "everything".
+const REMOTE_CHANGES_CAP: usize = 4096;
 
 /// What changed since the last [`Tree::take_dirty`], for saving.
 #[derive(Debug, Default)]
@@ -393,6 +448,32 @@ impl treeloom::topology::TopologyNode<NodeId> for Node {
     fn deleted_at(&self) -> Option<Hlc> {
         self.deleted_at.map(|_| self.sync.clocks.get(Reg::Deleted))
     }
+}
+
+/// Where `id`, listed with `rank`, is in a sibling list sorted by (rank, id): `Ok` where it
+/// is, `Err` where it would go.
+fn sibling_pos(nodes: &NodeStore, list: &[NodeId], rank: &str, id: NodeId) -> Result<usize, usize> {
+    let pos = list.partition_point(|c| (nodes[c].rank.as_str(), *c) < (rank, id));
+    if list.get(pos) == Some(&id) {
+        Ok(pos)
+    } else {
+        Err(pos)
+    }
+}
+
+/// Whether two versions of a record sit in the same place for everything the derived layer
+/// settles from them (children order, cycles, revivals, reachability), so replacing one with
+/// the other leaves that layer as it is.
+fn settles_alike(a: &Node, b: &Node) -> bool {
+    use treeloom::topology::TopologyNode;
+    a.parent == b.parent
+        && a.rank == b.rank
+        && a.created == b.created
+        && a.deleted_at == b.deleted_at
+        && a.moved_from() == b.moved_from()
+        && a.pos_at() == b.pos_at()
+        && a.created_at() == b.created_at()
+        && a.deleted_at() == b.deleted_at()
 }
 
 /// Internal link targets (`flowie:ID`) in a node's text and note.
@@ -494,9 +575,8 @@ impl BatchInserter<'_> {
         assert!(node.id != ROOT, "the root is immutable");
         let id = node.id;
         let parent = node.parent;
-        let fast = self.tree.index.moved.is_empty()
-            && self.tree.index.revived.is_empty()
-            && node.deleted_at.is_none()
+        // A new record under a shown parent ends no deletion above it and joins no cycle.
+        let fast = node.deleted_at.is_none()
             && !self.tree.nodes.contains_key(&id)
             && !self.tree.purged.contains_key(&id)
             && !self.tree.is_hidden(parent)
@@ -694,12 +774,19 @@ impl Tree {
     /// Take records from another device, already merged with this tree's (`flowie-sync`).
     /// Unlike a local edit, this is no undo step and nothing to send: the records are saved
     /// as they are, and this tree's clock only catches up with theirs. The view is derived
-    /// again once for the whole batch. Returns the ids whose record changed.
+    /// again once for the whole batch, and only when a record moved, came, went or changed
+    /// what settles it: text, notes and other fields of a record already here leave it as it
+    /// is. Returns the ids whose record changed.
     pub fn apply_remote(&mut self, records: impl IntoIterator<Item = Remote>) -> Vec<NodeId> {
         let mut changed = Vec::new();
         // A tombstone for a record this tree never had still changes what shows: records
         // waiting for it go to the top level.
-        let mut new_tombstone = false;
+        let mut rederive = false;
+        // Records whose own record didn't change move too (they waited for a record now
+        // removed for good): the changes listed can't say where.
+        let mut moves_others = false;
+        // Records placed one by one, already in the recent window.
+        let mut placed = NodeIdSet::default();
         for record in records {
             match record {
                 Remote::Put(node) => {
@@ -712,31 +799,113 @@ impl Tree {
                     if old.as_ref() == Some(&node) {
                         continue;
                     }
-                    self.purged.remove(&id);
+                    let revived = self.purged.remove(&id).is_some();
+                    moves_others |= revived;
+                    let alike = !revived && old.as_ref().is_some_and(|old| settles_alike(old, &node));
+                    let alone = !alike && !revived && !rederive && self.places_alone(old.as_ref(), &node);
+                    rederive |= !alike && !alone;
+                    self.remote.note(|| match &old {
+                        Some(old) => Change::diff(old, &node),
+                        None => vec![Change { id, edit: Edit::Create { parent: node.parent } }],
+                    });
                     self.sync_index(old.as_ref(), Some(&node));
-                    self.nodes.insert(id, node);
                     self.dirty_collapsed.remove(&id);
                     self.dirty.insert(id);
                     changed.push(id);
+                    if alone {
+                        self.place(old.as_ref(), node);
+                        placed.insert(id);
+                    } else {
+                        self.nodes.insert(id, node);
+                    }
                 }
                 Remote::Remove(id, at) => {
                     self.clock.observe(at);
                     let at = self.purged.get(&id).map_or(at, |known| (*known).max(at));
-                    new_tombstone |= self.purged.insert(id, at).is_none();
+                    rederive |= self.purged.insert(id, at).is_none();
+                    moves_others |= self.index.children.get(&id).is_some_and(|kids| !kids.is_empty());
                     if let Some(old) = self.nodes.remove(&id) {
                         self.sync_index(Some(&old), None);
                         self.dirty_collapsed.remove(&id);
                         self.dirty.insert(id);
                         changed.push(id);
+                        rederive = true;
+                        self.remote.note(|| vec![Change { id, edit: Edit::Remove(Box::new(old)) }]);
                     }
                 }
             }
         }
-        if !changed.is_empty() || new_tombstone {
+        if rederive {
+            let listable = !moves_others && !self.remote.resettled && self.index.moved.is_empty() && self.index.revived.is_empty();
+            let hidden_before = listable.then(|| self.index.hidden.clone());
             self.reindex();
+            if !hidden_before.is_some_and(|before| self.settled_alone(&before, &changed)) {
+                self.remote.resettle();
+            }
+        } else {
+            for &id in changed.iter().filter(|id| !placed.contains(id)) {
+                self.record_recent(id);
+            }
+        }
+        if rederive || !changed.is_empty() {
             self.revision += 1;
         }
         changed
+    }
+
+    /// Whether a record from another device can be placed by itself (`place`): a new record,
+    /// or a move of one that stays in the outline, under a parent that shows, away from
+    /// cycles and without taking records from under a revival. Deletions coming and going
+    /// stay with `reindex`: their clocks can be older than what was created below them.
+    fn places_alone(&self, before: Option<&Node>, after: &Node) -> bool {
+        use treeloom::topology::TopologyNode;
+        let shown = self.nodes.contains_key(&after.parent) && !self.index.hidden.contains(&after.parent);
+        if !shown || after.deleted_at.is_some() || self.touches_cycles(after.id) || self.touches_cycles(after.parent) {
+            return false;
+        }
+        let Some(before) = before else {
+            // Records that waited for it come into the outline with it, as they are.
+            return true;
+        };
+        before.deleted_at.is_none()
+            && before.created == after.created
+            && before.created_at() == after.created_at()
+            && !self.index.hidden.contains(&after.id)
+            && (before.parent == after.parent || (!self.closes_cycle(after) && !self.under_revival(self.view_parent(before))))
+    }
+
+    /// After a `reindex` for remote records: whether everything it settled differently from
+    /// `hidden_before` is at or below one of the `changed` records, so their own changes say
+    /// which rows came and went. A cycle or a revival standing moves records whose own record
+    /// didn't change.
+    fn settled_alone(&self, hidden_before: &NodeIdSet, changed: &[NodeId]) -> bool {
+        if !self.index.moved.is_empty() || !self.index.revived.is_empty() {
+            return false;
+        }
+        let changed: NodeIdSet = changed.iter().copied().collect();
+        let below_changed = |id: NodeId| {
+            let mut cur = id;
+            for _ in 0..4096 {
+                if changed.contains(&cur) {
+                    return true;
+                }
+                match self.nodes.get(&cur) {
+                    Some(node) if cur != ROOT => cur = node.parent,
+                    _ => return false,
+                }
+            }
+            false
+        };
+        hidden_before
+            .symmetric_difference(&self.index.hidden)
+            .take(REMOTE_CHANGES_CAP + 1)
+            .enumerate()
+            .all(|(ix, &id)| ix < REMOTE_CHANGES_CAP && below_changed(id))
+    }
+
+    /// What records from other devices changed since the last call (`apply_remote`).
+    pub fn take_remote_changes(&mut self) -> RemoteChanges {
+        std::mem::take(&mut self.remote)
     }
 
     /// Remove `id`'s record for good, remembering when (for sync, and for the records under
@@ -771,6 +940,28 @@ impl Tree {
     #[inline]
     pub fn has_mirrors(&self) -> bool {
         !self.index.mirrors.is_empty()
+    }
+
+    /// Whether a reachable mirror sits at `id` or below it, so rows under `id` can show a
+    /// mirror's virtual rows. Answers `true` past a bound of mirrors, rather than walk up
+    /// from each of them.
+    pub fn has_mirror_within(&self, id: NodeId) -> bool {
+        const BOUND: usize = 256;
+        if self.index.mirrors.is_empty() {
+            return false;
+        }
+        let id = self.resolve(id);
+        let mut checked = 0;
+        for &mirror in self.index.mirrors.values().flatten() {
+            checked += 1;
+            if checked > BOUND {
+                return true;
+            }
+            if self.contains(mirror) && (mirror == id || self.is_ancestor(id, mirror)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Reachable source node IDs whose `text` parses as `{{query …}}`.
@@ -935,22 +1126,26 @@ impl Tree {
     fn record_recent_with_flag(&mut self, id: NodeId, reparented_subtree: bool) {
         self.content_rev += 1;
         let rev = self.content_rev;
-        if let Some(last) = self.recent_records.back_mut().filter(|&&mut (_, last_id, _)| last_id == id) {
-            last.0 = rev;
-            last.2 |= reparented_subtree;
-            return;
+        if reparented_subtree {
+            self.recent_reparented.insert(id, rev);
         }
-        if self.recent_records.len() == RECENT_RECORDS_CAP {
-            if let Some((evicted_rev, _, _)) = self.recent_records.pop_front() {
+        if let Some(old) = self.recent_at.insert(id, rev) {
+            self.recent_records.remove(&old);
+        } else if self.recent_records.len() == RECENT_RECORDS_CAP {
+            if let Some((evicted_rev, evicted)) = self.recent_records.pop_first() {
+                self.recent_at.remove(&evicted);
+                self.recent_reparented.remove(&evicted);
                 self.recent_floor_rev = evicted_rev;
             }
         }
-        self.recent_records.push_back((rev, id, reparented_subtree));
+        self.recent_records.insert(rev, id);
     }
 
     fn reset_recent_records(&mut self) {
         self.content_rev += 1;
         self.recent_records.clear();
+        self.recent_at.clear();
+        self.recent_reparented.clear();
         self.recent_floor_rev = self.content_rev;
     }
 
@@ -986,19 +1181,17 @@ impl Tree {
     /// Records modified or reachability-flipped since `since_content_rev` when incremental
     /// replay is still complete. Returns `None` if `recent_records` overflowed or a full
     /// reindex invalidated the window.
-    pub fn recent_records_since(&self, since_content_rev: u64) -> Option<impl ExactSizeIterator<Item = NodeId> + '_> {
+    pub fn recent_records_since(&self, since_content_rev: u64) -> Option<impl Iterator<Item = NodeId> + '_> {
         self.recent_records_with_subtree_flag_since(since_content_rev).map(|it| it.map(|(id, _)| id))
     }
 
     /// Like [`Self::recent_records_since`], also yielding `true` when the record is a non-leaf
     /// node moved to a different parent (so its descendants' depths changed).
-    pub fn recent_records_with_subtree_flag_since(
-        &self,
-        since_content_rev: u64,
-    ) -> Option<impl ExactSizeIterator<Item = (NodeId, bool)> + '_> {
+    pub fn recent_records_with_subtree_flag_since(&self, since_content_rev: u64) -> Option<impl Iterator<Item = (NodeId, bool)> + '_> {
         (since_content_rev >= self.recent_floor_rev && since_content_rev <= self.content_rev).then(|| {
-            let start = self.recent_records.partition_point(|&(rev, _, _)| rev <= since_content_rev);
-            self.recent_records.range(start..).map(|&(_, id, reparented)| (id, reparented))
+            self.recent_records
+                .range(since_content_rev + 1..)
+                .map(move |(_, &id)| (id, self.recent_reparented.get(&id).is_some_and(|&rev| rev > since_content_rev)))
         })
     }
 
@@ -1189,7 +1382,16 @@ impl Tree {
             ids.push(n);
             stack.extend(self.index.children.get(&n).into_iter().flatten().copied());
         }
-        let incremental = self.index.moved.is_empty() && self.index.revived.is_empty();
+        // A standing deletion counts for nothing above it: only a cycle settled through the
+        // records going settles anew.
+        let incremental = self.index.moved.is_empty() || {
+            let going: NodeIdSet = ids.iter().copied().collect();
+            !self.index.moved.iter().any(|(id, to)| {
+                going.contains(id)
+                    || going.contains(to)
+                    || self.nodes.get(id).is_some_and(|n| going.contains(&n.parent) || going.contains(&n.sync.moved_from))
+            })
+        };
         if incremental {
             if let Some(list) = self.index.children.get_mut(&root_parent) {
                 if list.len() > 32 {
@@ -1224,6 +1426,7 @@ impl Tree {
             }
             self.dirty.insert(n);
             self.index.apply(&node, false);
+            self.index.revived.remove(&n);
             self.index.hidden.remove(&n);
             self.index.children.remove(&n);
             self.index.live.remove(&n);
@@ -1239,7 +1442,13 @@ impl Tree {
         self.revision += ids.len() as u64;
         if incremental {
             self.structure_rev += 1;
-            self.reset_recent_records();
+            if ids.len() <= RECENT_RECORDS_CAP {
+                for &n in &ids {
+                    self.record_recent(n);
+                }
+            } else {
+                self.reset_recent_records();
+            }
         } else {
             self.reindex();
         }
@@ -1357,11 +1566,16 @@ impl Tree {
     /// sharing one key are ordered by id, so no key fits between them: a new
     /// node there goes after the whole tied run instead.
     fn rank_bounds(&self, parent: NodeId, index: usize, exclude: Option<NodeId>) -> (Option<&str>, Option<&str>) {
-        let ranks: Vec<&str> = self.children(parent).iter().filter(|c| Some(**c) != exclude).map(|c| self.nodes[c].rank.as_str()).collect();
-        let index = index.min(ranks.len());
+        // Read outwards from `index`, normally just the two neighbours: collecting every
+        // sibling's rank made each create and move under a wide parent O(children).
+        let kids = self.children(parent);
+        let skip = exclude.and_then(|e| self.nodes.get(&e).and_then(|n| sibling_pos(&self.nodes, kids, &n.rank, e).ok()));
+        let len = kids.len() - usize::from(skip.is_some());
+        let at = |i: usize| self.nodes[&kids[if skip.is_some_and(|s| i >= s) { i + 1 } else { i }]].rank.as_str();
+        let index = index.min(len);
         let valid = |r: &&str| crate::rank::is_valid(r);
-        let before = ranks[..index].iter().rev().copied().find(valid);
-        let after = ranks[index..].iter().copied().filter(valid).find(|r| before.is_none_or(|b| b < *r));
+        let before = (0..index).rev().map(at).find(valid);
+        let after = (index..len).map(at).filter(valid).find(|r| before.is_none_or(|b| b < *r));
         (before, after)
     }
 
@@ -1380,31 +1594,43 @@ impl Tree {
         let full = self.needs_reindex(before.as_ref(), &node);
         self.stamp(before.as_ref(), &mut node);
         let id = node.id;
-        let old_parent = before.as_ref().map(|b| self.view_parent(b));
-        let parent = self.view_parent(&node);
-        let reordered = before.as_ref().is_none_or(|b| b.parent != node.parent || b.rank != node.rank);
-        let visibility_changed = before.as_ref().is_none_or(|b| b.deleted_at != node.deleted_at);
         self.sync_index(before.as_ref(), Some(&node));
         self.journal_put(before.as_ref(), &node);
         self.dirty_collapsed.remove(&id);
         self.dirty.insert(id);
         self.revision += 1;
-        if !full && reordered {
-            if let Some(list) = old_parent.and_then(|p| self.index.children.get_mut(&p)) {
-                list.retain(|c| *c != id);
-            }
+        if full {
+            self.nodes.insert(id, node);
+            self.reindex();
+        } else {
+            self.place(before.as_ref(), node);
+        }
+    }
+
+    /// Store `node` over `before` (None: it is new) and update the derived layer for it
+    /// alone: its siblings' order, its parents' live lists and what it makes reachable.
+    /// Only for writes that settle nothing else (`needs_reindex`, `places_alone`).
+    fn place(&mut self, before: Option<&Node>, node: Node) {
+        let id = node.id;
+        let old_parent = before.map(|b| self.view_parent(b));
+        let parent = self.view_parent(&node);
+        let reordered = before.is_none_or(|b| b.parent != node.parent || b.rank != node.rank);
+        let visibility_changed = before.is_none_or(|b| b.deleted_at != node.deleted_at);
+        if let (Some(b), Some(p), true) = (before, old_parent, reordered || visibility_changed) {
+            self.unlist(p, &b.rank, id, reordered);
+        }
+        if reordered {
             self.insert_sorted(&node);
         }
+        let rank = (reordered || visibility_changed).then(|| node.rank.clone());
         self.nodes.insert(id, node);
-        if full {
-            self.reindex();
-        } else if reordered || visibility_changed {
+        if let Some(rank) = rank {
             // Text and fold edits leave sibling order and reachability intact. Relisting a
-            // wide parent per changed child made bulk folding quadratic in its child count.
+            // wide parent per changed child made bulk edits quadratic in its child count.
             self.structure_rev += 1;
-            self.relist(parent);
+            self.relist_one(parent, id, &rank);
             if let Some(p) = old_parent.filter(|p| *p != parent) {
-                self.relist(p);
+                self.settle_live(p);
             }
             if old_parent.is_none() {
                 self.relist(id); // A new record may adopt children waiting for it.
@@ -1419,35 +1645,86 @@ impl Tree {
 
     /// Whether changing a record from `before` to `after` can touch what is settled across
     /// the whole tree (cycles, revivals), which the incremental update in `put` doesn't
-    /// handle. A rare path on one device: moves and edits in the outline stay incremental.
+    /// handle. Cycles and revivals standing elsewhere don't count: only the records the
+    /// change takes or brings, and the chains above where it leaves and where it goes.
     /// `created` is written once by the editor, but a record put as a whole (an import, a
     /// sync) can change it, and with it what revives.
     fn needs_reindex(&self, before: Option<&Node>, after: &Node) -> bool {
-        if before.is_some_and(|b| b.created != after.created) {
+        let parent_shown = self.nodes.contains_key(&after.parent) && !self.index.hidden.contains(&after.parent);
+        let Some(before) = before else {
+            // A new record under a shown parent is newer than every deletion above it, so it
+            // ends none; one adopting records that waited for it can join a cycle or a revival.
+            let adopts = self.index.children.get(&after.id).is_some_and(|c| !c.is_empty());
+            return after.deleted_at.is_some()
+                || !parent_shown
+                || self.purged.contains_key(&after.id)
+                || self.index.hidden.contains(&after.id)
+                || (adopts && (!self.index.moved.is_empty() || !self.index.revived.is_empty()));
+        };
+        if before.created != after.created {
             return true;
         }
-        // Any write to a position in a cycle can change which move is the latest.
-        if !self.index.moved.is_empty() && before.is_none_or(|b| b.parent != after.parent || b.rank != after.rank) {
-            return true;
-        }
-        // Deleting a record here stamps the deletion with a clock newer than every creation
-        // below it, so it revives nothing; with no revival or cycle standing that another
-        // deletion could end, only what is reachable changes (the Trash, deleting a bullet).
-        let deletes = before.is_some_and(|b| b.parent == after.parent && b.deleted_at.is_none()) && after.deleted_at.is_some();
-        if deletes && self.index.moved.is_empty() && self.index.revived.is_empty() {
+        let reparents = before.parent != after.parent;
+        let placed = reparents || before.rank != after.rank;
+        let (was, is) = (before.deleted_at.is_some(), after.deleted_at.is_some());
+        if !placed && before.deleted_at == after.deleted_at {
             return false;
         }
-        let structural = before.is_none_or(|b| b.parent != after.parent || b.deleted_at != after.deleted_at);
-        structural
-            && (!self.index.moved.is_empty()
-                || !self.index.revived.is_empty()
-                || after.deleted_at.is_some()
-                || before.is_some_and(|b| b.deleted_at.is_some())
-                || self.index.hidden.contains(&after.id)
-                || self.index.hidden.contains(&after.parent)
-                || !self.nodes.contains_key(&after.parent)
-                || self.purged.contains_key(&after.id)
-                || (before.is_some() && self.closes_cycle(after)))
+        if was && is {
+            return reparents || before.deleted_at != after.deleted_at || (placed && !self.index.moved.is_empty());
+        }
+        // Any write to the position of a record in a cycle can change which move is the latest.
+        if placed && (self.touches_cycles(after.id) || (reparents && self.touches_cycles(after.parent))) {
+            return true;
+        }
+        if reparents && (!parent_shown || self.purged.contains_key(&after.id) || self.closes_cycle(after)) {
+            return true;
+        }
+        // Taking a record's subtree from under a revived deletion can end the revival.
+        let leaves_revival = || self.under_revival(self.view_parent(before));
+        match (was, is) {
+            (false, false) => reparents && (self.index.hidden.contains(&after.id) || leaves_revival()),
+            // Deleting here stamps the deletion with a clock newer than every creation below
+            // it, so it revives nothing; only what is reachable changes (the Trash).
+            (false, true) => reparents || leaves_revival(),
+            // Bringing a standing deletion back: nothing below it counted for the records
+            // above, so only what is reachable changes, if it comes back somewhere shown.
+            _ => self.index.revived.contains(&after.id) || !parent_shown,
+        }
+    }
+
+    /// Whether `id` is in or under a cycle the view settled (a record of `moved`), or where
+    /// one such record shows or would go back to: moving, removing or restoring it can settle
+    /// the cycle anew.
+    fn touches_cycles(&self, id: NodeId) -> bool {
+        !self.index.moved.is_empty()
+            && (self.index.moved.iter().any(|(k, &to)| to == id || self.nodes.get(k).is_some_and(|n| n.sync.moved_from == id))
+                || self.view_chain_hits(id, |t, n| t.index.moved.contains_key(&n)))
+    }
+
+    /// Whether a revived deletion is at or above `id`: taking records from under it can end
+    /// the revival.
+    fn under_revival(&self, id: NodeId) -> bool {
+        !self.index.revived.is_empty() && self.view_chain_hits(id, |t, n| t.index.revived.contains(&n))
+    }
+
+    /// Whether `hit` holds for `id` or a record above it where the view shows it, up to the
+    /// root or a missing record. A chain too long to walk counts as a hit.
+    fn view_chain_hits(&self, id: NodeId, hit: impl Fn(&Self, NodeId) -> bool) -> bool {
+        let mut cur = id;
+        for _ in 0..4096 {
+            if cur == ROOT {
+                return false;
+            }
+            if hit(self, cur) {
+                return true;
+            }
+            match self.nodes.get(&cur) {
+                Some(node) => cur = self.view_parent(node),
+                None => return false,
+            }
+        }
+        true
     }
 
     /// Journal the patches that took a record from `before` (None: it is new) to `after`.
@@ -1471,6 +1748,55 @@ impl Tree {
         }
     }
 
+    /// Take `id` (sorted by `rank`, the rank it was listed with) out of `parent`'s live list
+    /// and, with `children`, out of its children too.
+    fn unlist(&mut self, parent: NodeId, rank: &str, id: NodeId, children: bool) {
+        let nodes = &self.nodes;
+        let lists = [children.then(|| self.index.children.get_mut(&parent)).flatten(), self.index.live.get_mut(&parent)];
+        for list in lists.into_iter().flatten() {
+            match sibling_pos(nodes, list, rank, id) {
+                Ok(pos) => {
+                    list.remove(pos);
+                }
+                Err(_) => list.retain(|c| *c != id),
+            }
+        }
+    }
+
+    /// What `relist` does for one child of `parent` that came or changed (already in the
+    /// children list, sorted by `rank`), without walking its siblings: a live list is only
+    /// kept while some child isn't live.
+    fn relist_one(&mut self, parent: NodeId, id: NodeId, rank: &str) {
+        let Some(kids) = self.index.children.get(&parent) else {
+            self.index.live.remove(&parent);
+            return;
+        };
+        let live = self.nodes.get(&id).is_some_and(|n| !self.is_deleted(n));
+        match self.index.live.get_mut(&parent) {
+            None if !live => {
+                let list = kids.iter().copied().filter(|c| *c != id).collect();
+                self.index.live.insert(parent, list);
+            }
+            None => {}
+            Some(list) => {
+                if live {
+                    if let Err(pos) = sibling_pos(&self.nodes, list, rank, id) {
+                        list.insert(pos, id);
+                    }
+                }
+                self.settle_live(parent);
+            }
+        }
+    }
+
+    /// Drop `parent`'s live list once every child is live again.
+    fn settle_live(&mut self, parent: NodeId) {
+        let kids = self.index.children.get(&parent).map_or(0, Vec::len);
+        if self.index.live.get(&parent).is_some_and(|list| list.len() == kids) {
+            self.index.live.remove(&parent);
+        }
+    }
+
     fn insert_sorted(&mut self, node: &Node) {
         let parent = self.view_parent(node);
         let nodes = &self.nodes;
@@ -1482,9 +1808,10 @@ impl Tree {
     /// Remove a single node (its children must already be gone or moved).
     pub fn remove(&mut self, id: NodeId) {
         let id = self.resolve(id);
+        let settles = self.nodes.get(&id).is_some_and(|n| self.under_revival(self.view_parent(n))) || self.touches_cycles(id);
         let Some(before) = self.remove_record(id) else { return };
         let had_children = self.index.children.get(&id).is_some_and(|c| !c.is_empty());
-        if had_children || before.deleted_at.is_some() || !self.index.moved.is_empty() || !self.index.revived.is_empty() {
+        if had_children || before.deleted_at.is_some() || settles {
             self.reindex();
         }
         if !self.journal.is_empty() {
@@ -1497,12 +1824,10 @@ impl Tree {
     /// Remove a record and save that, without journaling it. Updates the indexes
     /// incrementally; callers reindex when it may settle cycles or revivals differently.
     fn remove_record(&mut self, id: NodeId) -> Option<Node> {
-        let parent = self.nodes.get(&id).map(|n| self.view_parent(n))?;
+        let (parent, rank) = self.nodes.get(&id).map(|n| (self.view_parent(n), n.rank.clone()))?;
+        self.unlist(parent, &rank, id, true);
         let before = self.tombstone(id)?;
-        if let Some(list) = self.index.children.get_mut(&parent) {
-            list.retain(|c| *c != id);
-        }
-        self.relist(parent);
+        self.settle_live(parent);
         self.index.hidden.remove(&id);
         // Records still under it (callers normally remove them first) lose the root's reach.
         self.structure_rev += 1;
@@ -1626,7 +1951,8 @@ impl Tree {
     pub fn revert(&mut self, changes: &[Change]) -> Vec<Change> {
         const INCREMENTAL_REVERT_LIMIT: usize = 128;
         let structural_count = changes.iter().filter(|c| matches!(c.field(), None | Some(Field::Position | Field::Deleted))).count();
-        let mut incremental = structural_count <= INCREMENTAL_REVERT_LIMIT && self.index.moved.is_empty() && self.index.revived.is_empty();
+        let mut incremental = structural_count <= INCREMENTAL_REVERT_LIMIT;
+        let settled = !self.index.moved.is_empty() || !self.index.revived.is_empty();
         let mut need_reindex = false;
         let mut inverse = Vec::with_capacity(changes.len());
         for change in changes.iter().rev() {
@@ -1646,6 +1972,9 @@ impl Tree {
             let old = self.nodes.get(&id).cloned();
             let old_parent = old.as_ref().map(|n| self.view_parent(n));
             let was_purged = self.purged.contains_key(&id);
+            // What the record leaves can settle anew: a cycle it's in, a revival it counted for.
+            let (in_cycles, leaves_revival) =
+                if settled { (self.touches_cycles(id), old_parent.is_some_and(|p| self.under_revival(p))) } else { (false, false) };
             let undo = match &change.edit {
                 Edit::Create { .. } => self.tombstone(id).map(|node| Edit::Remove(Box::new(node))),
                 Edit::Remove(node) if old.is_none() => {
@@ -1684,6 +2013,8 @@ impl Tree {
                     let old_node = old.as_ref().expect("tombstoned node existed");
                     let old_parent = old_parent.expect("tombstoned node had parent");
                     let can_inc = incremental
+                        && !in_cycles
+                        && !leaves_revival
                         && old_node.deleted_at.is_none()
                         && !self.index.hidden.contains(&id)
                         && self.index.children.get(&id).is_none_or(|c| c.is_empty());
@@ -1704,6 +2035,7 @@ impl Tree {
                     let new_node = new.as_ref().expect("restored node inserted");
                     let parent = new_node.parent;
                     let can_inc = incremental
+                        && !in_cycles
                         && new_node.deleted_at.is_none()
                         && !self.index.hidden.contains(&id)
                         && parent != id
@@ -1731,6 +2063,9 @@ impl Tree {
                     let old_parent = old_parent.expect("positioned node had parent");
                     let new_parent = new_node.parent;
                     let can_inc = incremental
+                        && !in_cycles
+                        && !self.touches_cycles(new_parent)
+                        && (old_parent == new_parent || !leaves_revival)
                         && old_node.deleted_at.is_none()
                         && new_node.deleted_at.is_none()
                         && !self.index.hidden.contains(&id)
@@ -1756,7 +2091,11 @@ impl Tree {
                 Edit::Set(patch) if patch.after.field() == Field::Deleted => {
                     let new_node = new.as_ref().expect("deleted node updated");
                     let parent = self.view_parent(new_node);
+                    // Deleting again here is newer than everything below; bringing back a
+                    // deletion that stood counted for nothing above.
                     let can_inc = incremental
+                        && !(new_node.deleted_at.is_some() && leaves_revival)
+                        && !(new_node.deleted_at.is_none() && self.index.revived.contains(&id))
                         && parent != id
                         && (parent == ROOT || (self.nodes.contains_key(&parent) && !self.index.hidden.contains(&parent)));
                     if can_inc {
@@ -1792,6 +2131,10 @@ impl Tree {
     /// revivals and reachability (on load, after bulk state changes, and on the rare edits
     /// `needs_reindex` sends here).
     fn reindex(&mut self) {
+        #[cfg(test)]
+        {
+            self.reindexes += 1;
+        }
         let mut topo = treeloom::topology::TopologyIndex::<NodeId, NodeIdBuildHasher> {
             children: std::mem::take(&mut self.index.children),
             live: std::mem::take(&mut self.index.live),
@@ -1852,6 +2195,79 @@ mod tests {
     }
 
     const TARGET: &str = "0000000000000000000000000000abcd";
+
+    #[test]
+    fn a_mirror_is_within_its_ancestors_only_while_it_shows() {
+        let (mut t, [a, b, c, d]) = sample();
+        assert!(!t.has_mirror_within(a));
+        let m = t.create_mirror(d, b, 1).unwrap();
+        assert!(t.has_mirror_within(m) && t.has_mirror_within(b) && t.has_mirror_within(a));
+        assert!(!t.has_mirror_within(c) && !t.has_mirror_within(d), "not below the source or a sibling");
+        t.trash(m);
+        assert!(!t.has_mirror_within(a), "a mirror in the Trash shows nowhere");
+    }
+
+    #[test]
+    fn remote_text_leaves_the_derived_layer_and_the_recent_window_alone() {
+        let (mut t, [a, b, c, d]) = sample();
+        t.take_dirty();
+        let (structure, content) = (t.structure_rev(), t.content_rev());
+        let mut edited = t.record(b).unwrap().clone();
+        edited.text = "b from another device".into();
+        edited.sync.clocks.set(Reg::Text, Hlc { wall: 1 << 40, counter: 0, actor: 7 });
+        assert_eq!(t.apply_remote([Remote::Put(edited)]), [b]);
+        assert_eq!(t.node(b).text, "b from another device");
+        assert_eq!(t.structure_rev(), structure, "nothing moved");
+        assert_eq!(t.recent_records_since(content).map(|ids| ids.collect::<Vec<_>>()), Some(vec![b]));
+        assert_derived(&t);
+        let remote = t.take_remote_changes();
+        assert!(!remote.resettled);
+        assert_eq!(remote.changes.iter().map(|c| (c.id, c.field())).collect::<Vec<_>>(), [(b, Some(Field::Text))]);
+        assert!(t.take_remote_changes().is_empty(), "taken");
+
+        // A move is settled again, as before.
+        let mut moved = t.record(c).unwrap().clone();
+        moved.parent = d;
+        moved.sync.clocks.set(Reg::Position, Hlc { wall: 1 << 41, counter: 0, actor: 7 });
+        assert_eq!(t.apply_remote([Remote::Put(moved)]), [c]);
+        assert!(t.structure_rev() > structure);
+        assert_eq!(t.children(d), [c]);
+        assert!(t.children(b).is_empty() && t.contains(a));
+        assert_derived(&t);
+        let remote = t.take_remote_changes();
+        assert!(!remote.resettled, "a move settles nothing else");
+        assert!(remote.changes.iter().any(|ch| ch.id == c && ch.field() == Some(Field::Position)));
+    }
+
+    #[test]
+    fn remote_rows_coming_and_going_are_listed_unless_others_move_with_them() {
+        let (mut t, [a, b, c, d]) = sample();
+        t.take_dirty();
+        let at = |wall| Hlc { wall, counter: 0, actor: 7 };
+
+        // A new record from another device, and a subtree deleted there.
+        let mut node = t.record(d).unwrap().clone();
+        node.id = NodeId::random();
+        node.parent = d;
+        node.text = "new elsewhere".into();
+        node.sync.clocks = Clocks::new(at(1 << 40));
+        let new = node.id;
+        let mut deleted = t.record(a).unwrap().clone();
+        deleted.deleted_at = Some(1);
+        deleted.sync.clocks.set(Reg::Deleted, at(1 << 41));
+        t.apply_remote([Remote::Put(node), Remote::Put(deleted)]);
+        assert!(t.contains(new) && !t.contains(b) && !t.contains(c));
+        assert_derived(&t);
+        let remote = t.take_remote_changes();
+        assert!(!remote.resettled, "everything that came or went is at or below a listed record");
+        assert!(remote.changes.iter().any(|ch| ch.id == new && matches!(ch.edit, Edit::Create { .. })));
+        assert!(remote.changes.iter().any(|ch| ch.id == a && ch.field() == Some(Field::Deleted)));
+
+        // A record removed for good with records still under it: they move to the top level.
+        t.apply_remote([Remote::Remove(d, at(1 << 42))]);
+        assert!(t.contains(new), "shown at the top level");
+        assert!(t.take_remote_changes().resettled);
+    }
 
     fn sample() -> (Tree, [NodeId; 4]) {
         let mut t = Tree::new();
@@ -2107,6 +2523,207 @@ mod tests {
     }
 
     #[test]
+    fn edits_away_from_a_revival_or_a_cycle_stay_incremental_and_match_a_reindex() {
+        // `a` was deleted (100) before a device that hadn't seen that added `b` below it (200):
+        // a revival. `x` and `y` were moved under each other: a cycle. Both stay standing
+        // while other edits happen around them, and inside them.
+        let (a, b, x, y) = (NodeId::random(), NodeId::random(), NodeId(2), NodeId(1));
+        let mut t =
+            Tree::from_nodes([record(a, ROOT, 10, Some(100)), record(b, a, 200, None), record(x, y, 1, None), record(y, x, 1, None)]);
+        assert_eq!(t.index.revived, NodeIdSet::from_iter([a]));
+        assert!(!t.index.moved.is_empty());
+        let p = t.create_at(ROOT, 0, "p");
+        let q = t.create_at(ROOT, 1, "q");
+        let reindexes = t.reindexes;
+        // Away from both: creating, moving, reordering, deleting and restoring.
+        let n = t.create_at(p, 0, "n");
+        t.move_to(n, q, 0);
+        let m = t.create_at(q, 1, "m");
+        t.move_to(m, q, 0);
+        t.trash(n);
+        assert!(t.untrash(n));
+        t.take_journal();
+        t.remove(m);
+        // Adding under the revived deletion only keeps it revived.
+        let under = t.create_at(b, 0, "under b");
+        assert_eq!(t.reindexes, reindexes, "nothing settled anew");
+        assert_derived(&t);
+
+        // Taking records from under the revival, or moving in the cycle, settles anew.
+        t.move_to(under, p, 0);
+        assert_derived(&t);
+        t.move_to(b, q, 0);
+        assert!(!t.contains(a), "nothing revives `a` any more");
+        assert_derived(&t);
+        let before = t.reindexes;
+        t.move_to(x, p, 0);
+        assert!(t.reindexes > before);
+        assert_derived(&t);
+    }
+
+    #[test]
+    fn random_local_edits_around_revivals_and_cycles_match_a_reindex() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n.max(1) as u64) as usize
+        };
+        for round in 0..40 {
+            let ids: Vec<NodeId> = (0..6).map(|_| NodeId::random()).collect();
+            let mut t = Tree::from_nodes([
+                record(ids[0], ROOT, 10, Some(100)),
+                record(ids[1], ids[0], 200, None),
+                record(ids[2], ids[1], 300, Some(250)),
+                record(ids[3], ids[2], 400, None),
+                record(ids[4], ids[5], 1, None),
+                record(ids[5], ids[4], 1, None),
+            ]);
+            for step in 0..150 {
+                let mut shown: Vec<NodeId> = t.nodes.values().map(|n| n.id).filter(|&id| id != ROOT && t.contains(id)).collect();
+                shown.sort();
+                let pick = |k: usize| shown.get(k).copied();
+                let op = next(11);
+                match op {
+                    7 => {
+                        // Undo everything since the last undo.
+                        let journal = t.take_journal();
+                        t.revert(&journal);
+                        t.take_journal();
+                    }
+                    8 => {
+                        let trashed = t.trashed();
+                        if let Some(&id) = trashed.get(next(trashed.len())) {
+                            t.purge(id);
+                        }
+                    }
+                    9 | 10 => {
+                        // A record from another device, with clocks older or newer than ours.
+                        let mut all: Vec<NodeId> = t.nodes.values().map(|n| n.id).filter(|&id| id != ROOT).collect();
+                        all.sort();
+                        let at = Hlc::at_millis(next(600) as i64 + 1);
+                        let parent = if all.is_empty() || next(4) == 0 { ROOT } else { all[next(all.len())] };
+                        let node = match (next(3), all.get(next(all.len().max(1)))) {
+                            (0, Some(&id)) => {
+                                let mut node = t.nodes.get(&id).unwrap().clone();
+                                node.sync.moved_from = node.parent;
+                                node.parent = parent;
+                                node.sync.clocks.set(Reg::Position, at);
+                                node
+                            }
+                            (1, Some(&id)) => {
+                                let mut node = t.nodes.get(&id).unwrap().clone();
+                                node.deleted_at = if node.deleted_at.is_some() && next(2) == 0 { None } else { Some(1) };
+                                node.sync.clocks.set(Reg::Deleted, at);
+                                node
+                            }
+                            _ => {
+                                let mut node = Node { created: 1, ..Node::new(NodeId::random(), parent, "a0".into()) };
+                                node.sync.clocks = Clocks::derived(1, 1);
+                                node.sync.clocks.created = at;
+                                node
+                            }
+                        };
+                        t.apply_remote([Remote::Put(node)]);
+                    }
+                    0 | 1 => {
+                        let parent = if shown.is_empty() || next(4) == 0 { ROOT } else { shown[next(shown.len())] };
+                        let at = next(t.children(parent).len() + 1);
+                        t.create_at(parent, at, "n");
+                    }
+                    2 | 3 => {
+                        let id = pick(next(shown.len()));
+                        let parent = if next(3) == 0 { Some(ROOT) } else { pick(next(shown.len())) };
+                        if let (Some(id), Some(parent)) = (id, parent) {
+                            let at = next(t.children(parent).len() + 1);
+                            t.move_to(id, parent, at);
+                        }
+                    }
+                    4 => {
+                        if let Some(id) = pick(next(shown.len())) {
+                            t.trash(id);
+                        }
+                    }
+                    5 => {
+                        let trashed = t.trashed();
+                        if let Some(&id) = trashed.get(next(trashed.len())) {
+                            t.untrash(id);
+                        }
+                    }
+                    _ => {
+                        let leaves: Vec<NodeId> =
+                            shown.iter().copied().filter(|&id| t.index.children.get(&id).is_none_or(|c| c.is_empty())).collect();
+                        if let Some(&id) = leaves.get(next(leaves.len())) {
+                            t.remove(id);
+                        }
+                    }
+                }
+                let mut fresh = Tree { nodes: t.nodes.clone(), purged: t.purged.clone(), ..Tree::default() };
+                fresh.reindex();
+                assert_eq!(t.index.revived, fresh.index.revived, "round {round} step {step} op {op}: revivals");
+                assert_eq!(t.index.moved, fresh.index.moved, "round {round} step {step} op {op}: cycles");
+                assert_derived(&t);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "timing, run with --release --ignored --nocapture"]
+    fn time_bulk_edits_under_a_wide_parent() {
+        let mut t = Tree::new();
+        let p = t.create_at(ROOT, 0, "p");
+        let q = t.create_at(ROOT, 1, "q");
+        let n = 20_000;
+        let kids: Vec<NodeId> = (0..n).map(|i| t.create_at(p, i, "k")).collect();
+        let start = std::time::Instant::now();
+        for &id in kids.iter().take(2000) {
+            t.move_to(id, q, t.children(q).len());
+        }
+        eprintln!("move 2000 out of {n}: {:?}", start.elapsed());
+        let start = std::time::Instant::now();
+        for &id in &kids[2000..] {
+            t.trash(id);
+        }
+        eprintln!("trash {}: {:?}", n - 2000, start.elapsed());
+    }
+
+    #[test]
+    fn edits_under_wide_parents_keep_the_lists_a_reindex_builds() {
+        let mut t = Tree::new();
+        let (p, q) = (t.create_at(ROOT, 0, "p"), t.create_at(ROOT, 1, "q"));
+        let kids: Vec<NodeId> = (0..300).map(|i| t.create_at(if i % 3 == 0 { q } else { p }, 0, "k")).collect();
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for step in 0..600 {
+            let id = kids[next(kids.len())];
+            match next(4) {
+                0 => t.trash(id),
+                1 => {
+                    t.untrash(id);
+                }
+                _ => {
+                    let to = if next(2) == 0 { p } else { q };
+                    if t.contains(id) {
+                        let at = next(t.children(to).len() + 1);
+                        t.move_to(id, to, at);
+                    }
+                }
+            }
+            if step % 50 == 0 {
+                assert_derived(&t);
+            }
+        }
+        assert_derived(&t);
+        assert_eq!(t.reindexes, 0);
+    }
+
+    #[test]
     fn untrash_leaves_revived_and_cycled_records_alone() {
         // A revived deletion isn't in the Trash: there is nothing to restore.
         let (mut t, [a, b, _c, _d]) = sample();
@@ -2169,7 +2786,7 @@ mod tests {
 
     #[test]
     fn fold_leaves_structure_and_content_revs_untouched_while_edits_track_recent_records() {
-        let (mut t, [a, b, c, _]) = sample();
+        let (mut t, [a, b, c, d]) = sample();
         let s0 = t.structure_rev();
         let c0 = t.content_rev();
         let r0 = t.revision();
@@ -2193,15 +2810,30 @@ mod tests {
         assert_eq!(t.content_rev(), c0 + 3);
         assert_eq!(t.recent_records_since(c0).unwrap().collect::<Vec<_>>(), [c]);
 
-        // Overflowing the 256-entry window invalidates older baselines while keeping newer ones exact.
+        // Hundreds of edits later every baseline still replays exactly, each record once at its
+        // latest change.
         let mut created = Vec::new();
-        for i in 0..260 {
+        for i in 0..300 {
             created.push(t.create_at(b, i, "leaf"));
         }
+        t.set_text(c, "t3");
         assert!(t.structure_rev() > s0);
-        assert!(t.recent_records_since(c0).is_none());
+        let since_c0: Vec<NodeId> = t.recent_records_since(c0).unwrap().collect();
+        assert_eq!(since_c0.len(), 301);
+        assert_eq!(since_c0[..300], created[..]);
+        assert_eq!(since_c0[300], c);
         let before_last_two = t.content_rev() - 2;
-        assert_eq!(t.recent_records_since(before_last_two).unwrap().collect::<Vec<_>>(), created[258..]);
+        assert_eq!(t.recent_records_since(before_last_two).unwrap().collect::<Vec<_>>(), [created[299], c]);
+
+        // A record with children moved to another parent says so only to readers from before it moved.
+        let moved_at = t.content_rev();
+        assert!(t.move_to(b, d, 0));
+        let flag = |t: &Tree, since: u64| t.recent_records_with_subtree_flag_since(since).unwrap().find(|&(id, _)| id == b).map(|(_, f)| f);
+        assert_eq!(flag(&t, moved_at), Some(true));
+        let after_move = t.content_rev();
+        t.set_text(b, "renamed");
+        assert_eq!(flag(&t, moved_at), Some(true));
+        assert_eq!(flag(&t, after_move), Some(false));
     }
 
     #[test]

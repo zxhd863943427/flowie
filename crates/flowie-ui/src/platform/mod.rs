@@ -42,6 +42,15 @@ pub const OS: Os = if cfg!(target_family = "wasm") {
     Os::Linux
 };
 
+/// How application updates are checked and applied on the current host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateKind {
+    None,
+    Desktop,
+    AppStore,
+    Web,
+}
+
 /// Declarative platform capabilities exposed to UI and services without `cfg!(target_os = ...)`.
 #[derive(Clone, Debug)]
 pub struct PlatformCapabilities {
@@ -55,10 +64,21 @@ pub struct PlatformCapabilities {
     pub supports_global_hotkey: bool,
     pub supports_close_action_setting: bool,
     pub supports_window_frame: bool,
+    pub update_kind: UpdateKind,
     pub mono_font: &'static str,
     pub os_display_name: &'static str,
     pub file_manager_name: &'static str,
     pub show_web_header_links: bool,
+}
+
+impl PlatformCapabilities {
+    pub fn supports_updates(&self) -> bool {
+        self.update_kind != UpdateKind::None
+    }
+
+    pub fn supports_prereleases(&self) -> bool {
+        matches!(self.update_kind, UpdateKind::Desktop | UpdateKind::Web)
+    }
 }
 
 /// Minimal visual tokens passed across the platform window-frame boundary so `platform`

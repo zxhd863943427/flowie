@@ -16,6 +16,7 @@ use crate::pages::whats_new::WhatsNewPage;
 use crate::pages::{Page, PageEvent, PageKeyContext, PageRoute, PageSlot, PageViewState};
 use crate::services::file_service::FileService;
 use crate::services::session::{DocumentSession, SessionEvent};
+use crate::services::updater::UpdateService;
 use crate::shell::outline_sidebar::OutlineSidebar;
 use crate::ui::theme::{set_active_theme, ActiveTheme, Theme, ThemeRegistry};
 
@@ -100,6 +101,7 @@ pub struct PageHost {
     active: Box<dyn PageSlot>,
     history: PageHistory,
     tray_available: bool,
+    updater: Option<Entity<UpdateService>>,
     new_after_version: Option<String>,
     pending_restore: Option<PendingRestore>,
     _node_sub: Subscription,
@@ -163,6 +165,7 @@ impl PageHost {
             active,
             history: PageHistory::default(),
             tray_available,
+            updater: None,
             new_after_version,
             pending_restore: None,
             _node_sub: node_sub,
@@ -170,6 +173,14 @@ impl PageHost {
             _session_sub: session_sub,
             aux_sub: None,
         }
+    }
+
+    pub fn set_updater(&mut self, updater: Entity<UpdateService>, cx: &mut Context<Self>) {
+        if let Some(settings) = self.active.as_any().downcast_ref::<Entity<SettingsPage>>() {
+            let u = updater.clone();
+            settings.update(cx, |s, cx| s.set_updater(u, cx));
+        }
+        self.updater = Some(updater);
     }
 
     pub fn active_route(&self, cx: &App) -> PageRoute {
@@ -498,14 +509,18 @@ impl PageHost {
                 self.node_page.update(cx, |np, _| np.sidebar_inset_override = None);
                 let effective_tab = restore_state.as_ref().and_then(|s| s.settings_tab).unwrap_or(tab);
                 let settings = cx.new(|cx| {
-                    SettingsPage::new(
+                    let mut page = SettingsPage::new(
                         effective_tab,
                         self.session.clone(),
                         self.config.clone(),
                         self.file_service.clone(),
                         self.tray_available,
                         cx,
-                    )
+                    );
+                    if let Some(u) = self.updater.clone() {
+                        page.set_updater(u, cx);
+                    }
+                    page
                 });
                 self.aux_sub = Some(cx.subscribe(&settings, |this, _, ev: &PageEvent, cx| this.handle_page_event(ev, cx)));
                 self.active = Box::new(settings);

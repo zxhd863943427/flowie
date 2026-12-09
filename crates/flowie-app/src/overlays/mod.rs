@@ -6,3 +6,4 @@ pub mod image_preview;
 pub mod palette;
 pub mod quick_capture;
 pub mod templates;
+pub mod update_dialog;

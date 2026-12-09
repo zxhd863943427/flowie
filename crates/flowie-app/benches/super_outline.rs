@@ -381,6 +381,93 @@ fn main() {
         }
     });
 
+    // 6b. Edits from outside the page (an agent, sync) while search results are open: the
+    // results take them row by row instead of scanning the outline again.
+    page.update(&mut cx, |p, cx| p.set_query("whale".to_string(), cx));
+    draw_frame(&mut cx);
+    let outside = |cx: &mut TestAppContext, change: &dyn Fn(&mut Tree)| {
+        session.update(cx, |s, cx| {
+            change(&mut s.ws.tree);
+            s.commit_structure(None, None, None, false, false, cx);
+        });
+        draw_frame(cx);
+    };
+    r.step("outside edit of 1 row while searching + render", || {
+        outside(&mut cx, &|t| t.set_text(mid_leaf, "a whale seen from outside"));
+    });
+    let spread: Vec<NodeId> = session.read_with(&cx, |s, _| {
+        let children = s.ws.tree.children(wiki_id);
+        children.iter().step_by((children.len() / 200).max(1)).take(200).map(|&a| s.ws.tree.children(a)[0]).collect()
+    });
+    r.step(&format!("outside edit of {} rows while searching + render", spread.len()), || {
+        outside(&mut cx, &|t| {
+            for &id in &spread {
+                t.set_text(id, "whale sighted far apart");
+            }
+        });
+    });
+    page.update(&mut cx, |p, cx| p.set_query(String::new(), cx));
+    draw_frame(&mut cx);
+
+    // 6c. A parent with every article as a child (~19k siblings in release).
+    let wide_sibling = session.read_with(&cx, |s, _| {
+        let children = s.ws.tree.children(wiki_id);
+        children[children.len() / 2]
+    });
+    r.note("  Wikipedia's children", session.read_with(&cx, |s, _| s.ws.tree.children(wiki_id).len()).to_string());
+    let wide_new = r.step("create among Wikipedia's children + render", || {
+        let id = page.update(&mut cx, |p, cx| {
+            let id = p.session.update(cx, |s, _| s.ws.tree.create_after(wide_sibling, "new article"));
+            p.set_edit_only(Some(Edit::new(Target::Text(id), 0)), cx);
+            p.commit_structure(None, false, cx);
+            id
+        });
+        draw_frame(&mut cx);
+        id
+    });
+    r.step("move_down among Wikipedia's children + render", || {
+        page.update(&mut cx, |p, cx| {
+            p.set_edit_only(Some(Edit::new(Target::Text(wide_new), 0)), cx);
+            p.move_down(cx);
+        });
+        draw_frame(&mut cx);
+    });
+    r.step("delete among Wikipedia's children + render", || {
+        page.update(&mut cx, |p, cx| {
+            p.set_edit_only(Some(Edit::new(Target::Text(wide_new), 0)), cx);
+            p.delete_node(cx);
+        });
+        draw_frame(&mut cx);
+    });
+
+    // 6d. One bullet shown in 50 places: its mirrors sit under a page of their own at the end of
+    // Home, removed again before the next section.
+    let mirrors_page = r.step("mirror one bullet into 50 places + render", || {
+        let page_id = session.update(&mut cx, |s, cx| {
+            let tree = &mut s.ws.tree;
+            let page_id = tree.create_at(ROOT, tree.children(ROOT).len(), "mirrors");
+            for i in 0..50 {
+                tree.create_mirror(mid_leaf, page_id, i);
+            }
+            s.commit_structure(None, None, None, false, false, cx);
+            page_id
+        });
+        draw_frame(&mut cx);
+        page_id
+    });
+    r.step("typing in a bullet with 50 mirrors + render", || {
+        page.update(&mut cx, |p, cx| {
+            p.set_edit_only(Some(Edit::new(Target::Text(mid_leaf), 0)), cx);
+            p.replace_edit_text(0..0, "m", false, cx);
+        });
+        draw_frame(&mut cx);
+    });
+    page.update(&mut cx, |p, cx| {
+        p.set_edit_only(Some(Edit::new(Target::Text(mirrors_page), 0)), cx);
+        p.delete_node(cx);
+    });
+    draw_frame(&mut cx);
+
     // Install shell/theme/math globals for extended Discussion #34 UI scenarios (Sections 7–12).
     cx.update(|cx| {
         let host = flowie_app::platform::create_host();

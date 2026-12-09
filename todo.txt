@@ -1,275 +1,313 @@
-x 修复复制节点后 Toast 显示原样的 {count} 占位符 +i18n #mac @added(2026-12-03) @done(2026-12-03)
+x 修复复制节点后 Toast 显示原样的 {count} 占位符 +i18n #mac @added(2026-12-03) @done(2026-12-03) @id(1)
   2026-12-04 实际为 toast.link_copied 漏传 count 参数，已修复并补占位符单测防回归。
-x 支持 Shift+Enter 在正文和备注里一律节点内换行 +editor @added(2026-12-03) @done(2026-12-03)
+x 支持 Shift+Enter 在正文和备注里一律节点内换行 +editor @added(2026-12-03) @done(2026-12-03) @id(2)
   面包屑、链接和页标题只取第一行；导出、iOS、网页端要一起验证。
-x 编辑时只展开光标所在的标记，先让外部链接保持折叠 +editor @now @added(2026-12-03) @done(2026-12-04)
+x 编辑时只展开光标所在的标记，先让外部链接保持折叠 +editor @now @added(2026-12-03) @done(2026-12-04) @id(3)
   不做完整所见即所得；目的是减少点进一行时的换行跳动。
-x 支持模板：把节点子树标记为模板，从 / 菜单插入 +editor @later @added(2026-12-03) @done(2026-12-07)
+x 支持模板：把节点子树标记为模板，从 / 菜单插入 +editor @later @added(2026-12-03) @done(2026-12-07) @id(4)
   只支持日期等少数变量，不做宏语言。
-x 支持命令面板，可搜索并执行全部命令 +keymap @later @added(2026-12-03) @done(2026-12-07)
-x 支持可开关的大纲侧边栏，按首页顺序浏览并切换页面 +nav @later @added(2026-12-03) @done(2026-12-07)
+x 支持命令面板，可搜索并执行全部命令 +keymap @later @added(2026-12-03) @done(2026-12-07) @id(5)
+x 支持可开关的大纲侧边栏，按首页顺序浏览并切换页面 +nav @later @added(2026-12-03) @done(2026-12-07) @id(6)
   只列有子节点的条目和星标页，默认展开一层；不做文件夹，不新增数据结构。
-x 支持在搜索结果里原地展开匹配行的子节点 +nav @later @added(2026-12-03) @done(2026-12-07)
+x 支持在搜索结果里原地展开匹配行的子节点 +nav @later @added(2026-12-03) @done(2026-12-07) @id(7)
   默认收起，展开后可编辑且保留搜索条件；祖先行淡色显示。
-x 支持在反向链接里原地展开子节点 +nav @later @added(2026-12-03) @done(2026-12-07)
-x 支持节点内嵌查询，沿用现有搜索语法，结果显示在节点下 +nav @later @added(2026-12-03) @done(2026-12-07)
+x 支持在反向链接里原地展开子节点 +nav @later @added(2026-12-03) @done(2026-12-07) @id(8)
+x 支持节点内嵌查询，沿用现有搜索语法，结果显示在节点下 +nav @later @added(2026-12-03) @done(2026-12-07) @id(9)
   按纯文本 {{query …}} 存储，/ 菜单插入；排除自身、限制条数，第一版只做勾选和跳转。
-x [废弃] GPUI 版 iOS 原型（替换 UIKit 可行性验证） +platform #ios @later @added(2026-12-03) @done(2026-12-04)
+x [废弃] GPUI 版 iOS 原型（替换 UIKit 可行性验证） +platform #ios @later @added(2026-12-03) @done(2026-12-04) @id(10)
   2026-12-04 关联 PR #33（https://github.com/wesleyel/flowie/pull/33）；目标是验证用 GPUI 统一替代 UIKit 前端的长期可行性，需实测中文输入法、文本选择、VoiceOver、滚动性能及上架限制达标后再决定替换。
   2026-12-04 废弃原因：无法与快捷指令、小组件、控制中心等 Apple 系统生态绑定，放弃替代 UIKit 路线。
-  x 为 GPUI iOS 重做小屏触控界面：返回上一级、全部折叠展开、页面菜单与底栏 +ui @added(2026-12-04) @done(2026-12-04)
-  x 为 GPUI iOS 补抽屉式导航历史和按页滚动记忆 +nav @added(2026-12-04) @done(2026-12-04)
-  x vendor gpui-pre-ios 并补 VoiceOver 无障碍桥接 @added(2026-12-04) @done(2026-12-04)
-x 改用 ⌥Enter 进出备注，不再把光标后的文字搬进备注 +editor @added(2026-12-03) @done(2026-12-03)
+  x 为 GPUI iOS 重做小屏触控界面：返回上一级、全部折叠展开、页面菜单与底栏 +ui @added(2026-12-04) @done(2026-12-04) @id(11)
+  x 为 GPUI iOS 补抽屉式导航历史和按页滚动记忆 +nav @added(2026-12-04) @done(2026-12-04) @id(12)
+  x vendor gpui-pre-ios 并补 VoiceOver 无障碍桥接 @added(2026-12-04) @done(2026-12-04) @id(13)
+x 改用 ⌥Enter 进出备注，不再把光标后的文字搬进备注 +editor @added(2026-12-03) @done(2026-12-03) @id(14)
   保留备注字段，不与正文合并。
-x 支持在备注末尾空行再按回车时新建下一个节点 +editor @added(2026-12-03) @done(2026-12-03)
-x 把标签和日期原地显示成小标签样式，未完成待办的过期日期变色 +editor @later @added(2026-12-03) @done(2026-12-07)
+x 支持在备注末尾空行再按回车时新建下一个节点 +editor @added(2026-12-03) @done(2026-12-03) @id(15)
+x 把标签和日期原地显示成小标签样式，未完成待办的过期日期变色 +editor @later @added(2026-12-03) @done(2026-12-07) @id(16)
   不挪到行尾，不新增节点属性。
-x 支持打字机模式，编辑时让光标所在行保持在屏幕固定高度 +editor @later @added(2026-12-03) @done(2026-12-07)
-x 支持阅读模式，只读锁定大纲防止误触编辑 +editor @later @added(2026-12-04) @done(2026-12-07)
+x 支持打字机模式，编辑时让光标所在行保持在屏幕固定高度 +editor @later @added(2026-12-03) @done(2026-12-07) @id(17)
+x 支持阅读模式，只读锁定大纲防止误触编辑 +editor @later @added(2026-12-04) @done(2026-12-07) @id(18)
   2026-12-04 防止长文浏览时误触修改；保持现有大纲样式，仍可展开/折叠节点、勾选待办完成状态、点击链接和搜索。
-x 修复进入节点后返回不能回到之前的位置（滚动位置与焦点） +nav #mac @added(2026-12-03) @done(2026-12-03)
+x 修复进入节点后返回不能回到之前的位置（滚动位置与焦点） +nav #mac @added(2026-12-03) @done(2026-12-03) @id(19)
   全链路排查所有返回入口（后退快捷键、面包屑、Home、搜索/链接跳转后返回等），每处都回到上次位置才算完成。
-x 把反向链接点击改为在父页面定位到该行，不再进入空页面 +nav @later @added(2026-12-03) @done(2026-12-07)
+x 把反向链接点击改为在父页面定位到该行，不再进入空页面 +nav @later @added(2026-12-03) @done(2026-12-07) @id(20)
   点圆点仍缩放；正文链接的无子节点目标同样定位，首页直属目标除外。
-x 把反向链接改成按路径分组，只显示以链接为中心的一行摘要 +nav @later @added(2026-12-03) @done(2026-12-07)
+x 把反向链接改成按路径分组，只显示以链接为中心的一行摘要 +nav @later @added(2026-12-03) @done(2026-12-07) @id(21)
   备注默认不显示；引用数弹出列表用同一样式。
-x 把行内公式和镜像从 ⌘M、⌘⌥M 换开，让给系统最小化 +keymap #mac @added(2026-12-03) @done(2026-12-03)
+x 把行内公式和镜像从 ⌘M、⌘⌥M 换开，让给系统最小化 +keymap #mac @added(2026-12-03) @done(2026-12-03) @id(22)
   同时给“最小化”菜单项配上 ⌘M。
-x 更换打开废纸篓的默认键 ⌘⇧⌦ +keymap #mac @added(2026-12-03) @done(2026-12-03)
+x 更换打开废纸篓的默认键 ⌘⇧⌦ +keymap #mac @added(2026-12-03) @done(2026-12-03) @id(23)
   笔记本键盘没有向前删除键。
-x 给复制节点加默认键 ⌘D +keymap @added(2026-12-03) @done(2026-12-03)
-x 核实 ⌃1–⌃4 展开层级是否被系统切换桌面截走 +keymap #mac #manual @added(2026-12-03) @done(2026-12-04)
+x 给复制节点加默认键 ⌘D +keymap @added(2026-12-03) @done(2026-12-03) @id(24)
+x 核实 ⌃1–⌃4 展开层级是否被系统切换桌面截走 +keymap #mac #manual @added(2026-12-03) @done(2026-12-04) @id(25)
   2026-12-04 已验证不会被系统切换桌面截走。
-x 把设置里的主题色点改成斜线分半的圆，显示底色和强调色 +ui @added(2026-12-03) @done(2026-12-03)
+x 把设置里的主题色点改成斜线分半的圆，显示底色和强调色 +ui @added(2026-12-03) @done(2026-12-03) @id(26)
   只改主题选项（列表和收起后的当前值）；强调色选项仍用纯色。
-x 重整内置主题：加 Catppuccin Latte、Mocha、Gruvbox Light、TokyoNight，只留一套浅深高对比 +ui @added(2026-12-03) @done(2026-12-03)
+x 重整内置主题：加 Catppuccin Latte、Mocha、Gruvbox Light、TokyoNight，只留一套浅深高对比 +ui @added(2026-12-03) @done(2026-12-03) @id(27)
   移除 Paper、Midnight、Black，不做旧主题回退或迁移；高对比达 WCAG AAA，附第三方许可。
-x 设计 Flowie 原创浅色和深色主题，替换现有 Flowie Light、Dark +ui @added(2026-12-03) @done(2026-12-04)
+x 设计 Flowie 原创浅色和深色主题，替换现有 Flowie Light、Dark +ui @added(2026-12-03) @done(2026-12-04) @id(28)
   2026-12-04 水墨方向（暖纸底、墨色字、石青强调色），沿用 flowie-light、flowie-dark，已完成。
-x 支持在设置里选择块级公式居中或居左对齐 +ui @later @added(2026-12-03) @done(2026-12-07)
-x MCP attach_image 改为只接受授权文件夹里的 path（含 App Store 实测） +agent #mac @added(2026-12-03) @done(2026-12-04)
+x 支持在设置里选择块级公式居中或居左对齐 +ui @later @added(2026-12-03) @done(2026-12-07) @id(29)
+x MCP attach_image 改为只接受授权文件夹里的 path（含 App Store 实测） +agent #mac @added(2026-12-03) @done(2026-12-04) @id(30)
   2026-12-04 避免 base64 膨胀调用并限制 Agent 仅能读取用户授权目录，App Store 沙盒实测已通过。
-x 移除 MCP attach_image 已弃用的 base64 data 参数 +agent @later @added(2026-12-04) @done(2026-12-04)
+x 移除 MCP attach_image 已弃用的 base64 data 参数 +agent @later @added(2026-12-04) @done(2026-12-04) @id(31)
   2026-12-04 已在代码与 docs/guide/mcp.md 中标为 Deprecated；因需遵循 MCP 兼容策略，留待后续次版本移除。
-x UI 交互与视觉重做 +ui #ios @later @added(2026-12-04) @done(2026-12-07)
+x UI 交互与视觉重做 +ui #ios @later @added(2026-12-04) @done(2026-12-07) @id(32)
   2026-12-04 替代原 iOS 一期改版、页面菜单及圆点热区等零散调整；方案见 wiki/ios-interaction.md。
-  x 补齐 UIKit 版 iOS 大纲功能，缺口经 flowie-ffi 接共享核心 +editor #ios @later @added(2026-12-04) @done(2026-12-07)
+  x 补齐 UIKit 版 iOS 大纲功能，缺口经 flowie-ffi 接共享核心 +editor #ios @later @added(2026-12-04) @done(2026-12-07) @id(33)
     保留 SwiftUI/UIKit 界面，不嵌 GPUI；子项按顺序做。
-    x 支持用日历选日期打开日记 +nav @added(2026-12-04) @done(2026-12-07)
-    x 支持切换块类型：标题、待办、引用、代码 @added(2026-12-04) @done(2026-12-07)
-    x 支持复制节点 @added(2026-12-04) @done(2026-12-07)
-    x 支持在格式菜单里设置文字颜色 @added(2026-12-04) @done(2026-12-07)
-    x 支持 / 命令菜单 @added(2026-12-04) @done(2026-12-07)
-    x 支持 [[ 链接和 # @ 补全 @added(2026-12-04) @done(2026-12-07)
-    x 支持创建镜像 @added(2026-12-04) @done(2026-12-07)
-    x 支持插入图片 @added(2026-12-04) @done(2026-12-07)
-    x 支持多选节点批量操作 @added(2026-12-04) @done(2026-12-07)
-    x 支持导入导出 @added(2026-12-04) @done(2026-12-07)
-    x 支持渲染行内和块级公式 @added(2026-12-04) @done(2026-12-07)
-x 编辑时公式也按光标折叠：未碰到的公式行内渲染，光标进入或贴边才展开源码 +editor @later @added(2026-12-04) @done(2026-12-07)
+    x 支持用日历选日期打开日记 +nav @added(2026-12-04) @done(2026-12-07) @id(34)
+    x 支持切换块类型：标题、待办、引用、代码 @added(2026-12-04) @done(2026-12-07) @id(35)
+    x 支持复制节点 @added(2026-12-04) @done(2026-12-07) @id(36)
+    x 支持在格式菜单里设置文字颜色 @added(2026-12-04) @done(2026-12-07) @id(37)
+    x 支持 / 命令菜单 @added(2026-12-04) @done(2026-12-07) @id(38)
+    x 支持 [[ 链接和 # @ 补全 @added(2026-12-04) @done(2026-12-07) @id(39)
+    x 支持创建镜像 @added(2026-12-04) @done(2026-12-07) @id(40)
+    x 支持插入图片 @added(2026-12-04) @done(2026-12-07) @id(41)
+    x 支持多选节点批量操作 @added(2026-12-04) @done(2026-12-07) @id(42)
+    x 支持导入导出 @added(2026-12-04) @done(2026-12-07) @id(43)
+    x 支持渲染行内和块级公式 @added(2026-12-04) @done(2026-12-07) @id(44)
+x 编辑时公式也按光标折叠：未碰到的公式行内渲染，光标进入或贴边才展开源码 +editor @later @added(2026-12-04) @done(2026-12-07) @id(45)
   2026-12-04 需把编辑行改成可混排的多段布局（公式为原子），光标、选区、输入法、上下移动、点击换算都要跨段计算；替代现在整行显示源码加下方预览条的做法。
-x 支持仅拷贝纯文本（不带行内样式标记与列表前缀 - ） +editor @later @added(2026-12-04) @done(2026-12-07)
+x 支持仅拷贝纯文本（不带行内样式标记与列表前缀 - ） +editor @later @added(2026-12-04) @done(2026-12-07) @id(46)
   2026-12-04 方便将大纲节点或选中文本直接粘贴到外部编辑器；剥离加粗、斜体、颜色、链接等行内标记，以及 - / 复选框 / 标题等块前缀。
-- 客户端体积优化 +platform @later @added(2026-12-05)
+- 客户端体积优化 +platform @later @added(2026-12-05) @id(47)
   2026-12-05 削减各端安装包与浏览器首屏下载体积，去掉未使用的传递依赖、重复证书表与未压缩静态资源。
-  x 移除同步 HTTP 客户端内置的重复 Mozilla 根证书表，按平台复用系统证书与原生 TLS @now @added(2026-12-05) @done(2026-12-07)
+  x 移除同步 HTTP 客户端内置的重复 Mozilla 根证书表，按平台复用系统证书与原生 TLS @now @added(2026-12-05) @done(2026-12-07) @id(48)
     2026-12-05 ureq 2 默认 tls 特性在开启系统证书的同时仍打包两层 webpki-roots（约 250 KB），且 macOS、iOS 与 Windows 端自带系统 TLS 却重复静态链接了 rustls 与 ring（合计可减约 1–1.5 MB）。
-  x 精简核心库 SVG 尺寸嗅探依赖，移除 svgtypes 与全文 XML DOM 解析 @now @added(2026-12-05) @done(2026-12-06)
+  x 精简核心库 SVG 尺寸嗅探依赖，移除 svgtypes 与全文 XML DOM 解析 @now @added(2026-12-05) @done(2026-12-06) @id(49)
     2026-12-05 flowie-core 仅需读取根标签 <svg> 的 width、height 与 viewBox，却拉入了 kurbo、polycool 等 6 个几何与求根依赖并对大文件整篇建树；改为轻量扫描根标签属性即可全平台减依赖。
-  x 无损压缩 macOS 应用图标 AppIcon.icns #mac @now @added(2026-12-05) @done(2026-12-06)
+  x 无损压缩 macOS 应用图标 AppIcon.icns #mac @now @added(2026-12-05) @done(2026-12-06) @id(50)
     2026-12-05 当前 .icns 内 PNG 切片未经高压缩（占 1.1 MB），无损压优后可降至约 200 KB。
-  x 精简网页端内嵌字体字重并外置静态加载，构建接入 wasm-opt 压缩 #web @now @added(2026-12-05) @done(2026-12-07)
+  x 精简网页端内嵌字体字重并外置静态加载，构建接入 wasm-opt 压缩 #web @now @added(2026-12-05) @done(2026-12-07) @id(51)
     2026-12-05 当前 1.48 MB 原始字体直接内嵌进 .wasm 线性内存且含未用字重，构建脚本也未跑 wasm-opt -Os；外置按需加载与压缩可显著缩短浏览器首屏加载时间。
-  - 跟进裁剪 gpui 默认启用的冷门位图解码格式（exr、tiff、dds 等） #mac #linux @added(2026-12-05)
+  - 跟进裁剪 gpui 默认启用的冷门位图解码格式（exr、tiff、dds 等） #mac #linux @added(2026-12-05) @id(52)
     2026-12-05 gpui 动态分发 15 种位图格式导致 LTO 无法剔除未用的影视与贴图解码器（单架构约 365 KB）；优先向上游反馈或升级裁剪，避免本地多维护整包补丁。
     2026-12-07 核查 gpui-pre =0.3.14（及 gpui-pre-apple、gpui-pre-windows）均硬编码启用 image 0.25.10 的 15 种位图 feature；本地裁剪需整包 vendor 数千个上游文件，违背反补丁维护原则，保持待上游 gpui-kit 精简 feature 后升级闭合。
-x 客户端性能优化 +editor @later @added(2026-12-05) @done(2026-12-07)
+x 客户端性能优化 +editor @later @added(2026-12-05) @done(2026-12-07) @id(53)
   2026-12-05 消除编辑、补全与公式渲染热路径上的重复全表扫描、重复解析和每帧堆分配，保证万级节点大纲输入跟手。
-  x 按大纲版本号缓存 #标签、@提及与 [[ 页面标题索引，避免补全弹窗每次按键和上下选词全表重扫 @added(2026-12-05) @done(2026-12-07)
+  x 按大纲版本号缓存 #标签、@提及与 [[ 页面标题索引，避免补全弹窗每次按键和上下选词全表重扫 @added(2026-12-05) @done(2026-12-07) @id(54)
     2026-12-05 当前输入触发与渲染同帧各扫一遍全库节点并逐条跑标记解析，方向键切换候选也会重扫全库，大纲规模大时有明显冗余开销。
-  x 合并编辑行单帧渲染中的多次标记解析为单次解析 @added(2026-12-05) @done(2026-12-07)
+  x 合并编辑行单帧渲染中的多次标记解析为单次解析 @added(2026-12-05) @done(2026-12-07) @id(55)
     2026-12-05 当前编辑同一行时构建展示片段、计算光标偏移映射和提取公式列表各自解析了一遍原文，同源一次产出即可省去三分之二解析开销。
-  x 消除数学公式布局缓存命中时的每帧字符串分配与重复加锁查询 @now @added(2026-12-05) @done(2026-12-07)
+  x 消除数学公式布局缓存命中时的每帧字符串分配与重复加锁查询 @now @added(2026-12-05) @done(2026-12-07) @id(56)
     2026-12-05 含行内公式的条目单帧在测深、对齐和绘制阶段会查询三次布局缓存，每次查询都先克隆公式源码字符串作键；改为借用切片零分配查询并在单帧内复用布局结果。
-x 修复最大化窗口关闭重开后被错误恢复为全屏并隐藏标题栏按钮 +platform @now @added(2026-12-06) @done(2026-12-06)
+x 修复最大化窗口关闭重开后被错误恢复为全屏并隐藏标题栏按钮 +platform @now @added(2026-12-06) @done(2026-12-06) @id(57)
   2026-12-06 来自 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34)：Place 仅用 fullscreen 布尔值区分窗口态，将 WindowBounds::Maximized 与 Fullscreen 合并并序列化为 fullscreen，重开时以 WindowBounds::Fullscreen 打开导致隐藏标题栏按钮。
-x 修复快速跳转面板方向键移出可视区域且首尾回绕的问题 +ui @now @added(2026-12-06) @done(2026-12-06)
+x 修复快速跳转面板方向键移出可视区域且首尾回绕的问题 +ui @now @added(2026-12-06) @done(2026-12-06) @id(58)
   2026-12-06 来自 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34)：PaletteModal 在仅设 max_h 的 Sheet 内使列表容器撑满全部条目高度导致无法滚动（max_offset 为 0），且 move_selection 首尾使用 rem_euclid 回绕而非夹紧，方向键移动到顶部/底部外会落入不可见裁剪区。
-x 修复向代码块粘贴多行文本被拆成多个代码块节点的问题 +editor @now @added(2026-12-06) @done(2026-12-06)
+x 修复向代码块粘贴多行文本被拆成多个代码块节点的问题 +editor @now @added(2026-12-06) @done(2026-12-06) @id(59)
   2026-12-06 来自 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34)：paste_clipboard_item 在代码块中调用 paste_code_lines 按行拆分为多个节点，且 replace_edit_text_with 未对 BlockKind::Code 允许换行；应将多行代码完整粘贴到同一个代码块节点内。
-x 修复大型大纲 zoom-in/zoom-out 后在滚动条下方用滚轮滚动距离变短的问题 +nav @now @added(2026-12-06) @done(2026-12-06)
+x 修复大型大纲 zoom-in/zoom-out 后在滚动条下方用滚轮滚动距离变短的问题 +nav @now @added(2026-12-06) @done(2026-12-06) @id(60)
   2026-12-06 来自 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34)：zoom-in/zoom-out 后保留均匀估算行高使总高达到千万像素级，WheelScroll::step 以 f32 全局像素偏移累加小步长出现精度损失并触发 > 0.5px 边界中止阈值，导致剩余滚动距离被清零。
-x 修复大型大纲 zoom-in 后 zoom-out 回父页面时节点概率性掉出视窗下方的问题 +nav @now @added(2026-12-06) @done(2026-12-06)
+x 修复大型大纲 zoom-in 后 zoom-out 回父页面时节点概率性掉出视窗下方的问题 +nav @now @added(2026-12-06) @done(2026-12-06) @id(61)
   2026-12-06 来自 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34)：当前记录首行加行内偏移，在滚入或刚越过 header 时被丢弃且 scroll_to_reveal_item 按均匀估算行高重算会把目标节点挤到视窗下方（或缩小首行偏移）；改为记录 zoom-in 节点及其距视窗顶部偏移并在 zoom-out 后恢复原位。
   2026-12-06 已确认产品规则，详见 docs/dev/outline-navigation.md。历史后退恢复每次离开时的阅读视口，光标独立保存；缩小一级要求刚退出的节点可见，尽量保持进入前的屏幕高度。
-x 超大型大纲（十万级节点）性能优化 +nav @now @added(2026-12-06) @done(2026-12-08)
+x 超大型大纲（十万级节点）性能优化 +nav @now @added(2026-12-06) @done(2026-12-08) @id(62)
   2026-12-06 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34)。同机 Apple M4 release 基准使用 247,001 个合成中英节点，其中一个父节点有 19,000 个直属子节点。以下耗时为单次观测，后续按操作到首帧和完整结果分别追踪。
-  x 让大型大纲的 Ctrl+F 和快速跳转分批搜索，输入新查询即取消旧查询 @added(2026-12-06) @done(2026-12-06)
+  x 让大型大纲的 Ctrl+F 和快速跳转分批搜索，输入新查询即取消旧查询 @added(2026-12-06) @done(2026-12-06) @id(63)
     2026-12-06 Ctrl+F 输入处理从 193.7–246.7 ms 降至 2.7–2.9 ms，Ctrl+P 输入处理为 0.2–0.3 ms。已有输入法提交、快速改词和结果排序回归。
-  x 继续降低大型大纲结构编辑和批量折叠到首帧的耗时 @added(2026-12-06) @done(2026-12-07)
+  x 继续降低大型大纲结构编辑和批量折叠到首帧的耗时 @added(2026-12-06) @done(2026-12-07) @id(64)
     2026-12-06 批量折叠/展开由 10.14/11.03 秒降至 65.2/123.6 ms，命令到首帧仍为 65.1/122.2 ms。搜索结果中新建条目并绘制仍需 119.5 ms。继续分析全量行展开和列表重建；在同一基准机上重复测量整页展开/折叠的首帧 P95，以 50 ms 为目标。
-  x 将冷启动首屏绘制与屏外行高计算分开，并消除缩放时重复重建 @added(2026-12-06) @done(2026-12-06)
+  x 将冷启动首屏绘制与屏外行高计算分开，并消除缩放时重复重建 @added(2026-12-06) @done(2026-12-06) @id(65)
     2026-12-06 页面建立后的首帧由 726.8 ms 降至 4.0 ms，加载 SQLite、建立页面与首次绘制合计约 1.74 → 1.06 秒。缩放进入维基父页/返回首页的切换阶段由 857.4/862.6 ms 降至 63.7/60.9 ms。
-  x 缩短快速跳转完整结果的等待时间 @added(2026-12-06) @done(2026-12-07)
+  x 缩短快速跳转完整结果的等待时间 @added(2026-12-06) @done(2026-12-07) @id(66)
     2026-12-06 分批搜索后 Ctrl+P 可继续输入，完整结果仍需约 159–182 ms。相同词条的同步 quick_find 从约 80–97 ms 增至 113–122 ms；优先定位扫描和排序开销，验证前 40 项及同分顺序一致。
-  x 补齐 NodePage 跨视图内容变更 O(1) 快路径、修复行高精算重置与滚轮帧抢占，消除内联查询与菜单状态冗余克隆 @now @added(2026-12-08) @done(2026-12-08)
+  x 补齐 NodePage 跨视图内容变更 O(1) 快路径、修复行高精算重置与滚轮帧抢占，消除内联查询与菜单状态冗余克隆 @now @added(2026-12-08) @done(2026-12-08) @id(67)
     2026-12-08 性能迭代 Round 1C：侧栏/多视图打字延迟、平滑滚轮帧预算、{{query}} 惰性集合与 TargetSummary 零克隆
-  x 实现 QuickFind 长度下界精确剪枝、memchr SIMD 匹配、FilterRows 查表去重与宽页面展平预分配 @now @added(2026-12-08) @done(2026-12-08)
+  x 实现 QuickFind 长度下界精确剪枝、memchr SIMD 匹配、FilterRows 查表去重与宽页面展平预分配 @now @added(2026-12-08) @done(2026-12-08) @id(68)
     2026-12-08 性能迭代 Round 1B：⌘K / [[ 补全、Ctrl+F 搜索过滤与树展平结构紧缩
-  x 消除 Tree::insert_items 宽父节点 O(K^2) 重排、Workspace::open 双重重索引与深拷贝，并按主键顺序批量加速 SQLite 写入与 purge @now @added(2026-12-08) @done(2026-12-08)
+  x 消除 Tree::insert_items 宽父节点 O(K^2) 重排、Workspace::open 双重重索引与深拷贝，并按主键顺序批量加速 SQLite 写入与 purge @now @added(2026-12-08) @done(2026-12-08) @id(69)
     2026-12-08 性能迭代 Round 1A：冷启动、大纲批量导入、SQLite 聚簇表顺序写入与回收站永久清理提速
-  x 真实维基语料冷启动 open_ms 较官网基线增加约 70–114 ms @now @added(2026-12-08) @done(2026-12-08)
+  x 真实维基语料冷启动 open_ms 较官网基线增加约 70–114 ms @now @added(2026-12-08) @done(2026-12-08) @id(70)
     2026-12-08 hyperfine 20 轮复测 Discussion #34 原件：折叠与展开 P95 均优于或持平官网基线，但 open_ms 在维基语料.md（677.7 -> 747.6 ms）与 goodwiki_all.md（520.9 -> 635.4 ms）上增加约 10%–22%。
-  x 1.9 万项侧栏展开状态下普通叶子节点打字单键耗时约 31.8 ms（关闭侧栏 4.0 ms） @now @added(2026-12-08) @done(2026-12-08)
+  x 1.9 万项侧栏展开状态下普通叶子节点打字单键耗时约 31.8 ms（关闭侧栏 4.0 ms） @now @added(2026-12-08) @done(2026-12-08) @id(71)
     2026-12-08 Discussion #34 扩展基准实测：18,996 项虚拟化侧栏稳态渲染已降至 6.1 ms，但任意叶子节点打字会触发全局 content_rev 导致侧栏缓存失效并重扫 24.7 万节点。
-  x 稠密化 Tree NodeStore 与稀疏化 Index::live，移除 QuickCorpus LabelTable 并跨局部结构编辑复用索引、补充搜索单调细化 @now @added(2026-12-08) @done(2026-12-08)
+  x 稠密化 Tree NodeStore 与稀疏化 Index::live，移除 QuickCorpus LabelTable 并跨局部结构编辑复用索引、补充搜索单调细化 @now @added(2026-12-08) @done(2026-12-08) @id(72)
     2026-12-08 性能迭代 Round 2A：常驻堆减 ~100 MB、冷/热 [[ 补全与 Ctrl+P 消除 LabelTable 重建、FilterRows 批内父切片缓存
-  x 惰性化 DragNode 消除全选拖拽挂载全扫、修复打字帧 PosIndex 误建与行高精算抢占，实现局部结构编辑增量 splice 与分块 Fenwick @now @added(2026-12-08) @done(2026-12-08)
+  x 惰性化 DragNode 消除全选拖拽挂载全扫、修复打字帧 PosIndex 误建与行高精算抢占，实现局部结构编辑增量 splice 与分块 Fenwick @now @added(2026-12-08) @done(2026-12-08) @id(73)
     2026-12-08 性能迭代 Round 2B：Cmd+A 247k 行恢复亚 3ms、侧栏打字消除 21MB 建表抖动、scrollmap 分块 splice 与 NodePage 局部增量更新
-x 使用 hyperfine 对比中英文维基真实大纲的性能 +nav @now @added(2026-12-06) @done(2026-12-07)
+x 使用 hyperfine 对比中英文维基真实大纲的性能 +nav @now @added(2026-12-06) @done(2026-12-07) @id(74)
   2026-12-06 使用 Discussion #34 的两份实际 Markdown，记录重复测量的样本与数据来源。
   2026-12-06 已先用可复现的 20231101.zh/en 公共语料（各约 100 MiB，10,661 / 12,404 篇，740,141 / 643,088 节点；非 Discussion #34 OneDrive 原件，原件链接直接获取被拒）跑完 hyperfine 20 次实测（2 次预热）：全流程中位数 zh 2.686 s / en 2.129 s；打开到首帧中位数（P95）zh 2210.41 (5179.86) ms、en 1726.53 (2301.79) ms；整页折叠 zh 94.32 (259.70) ms、en 90.13 (109.76) ms；整页展开 zh 271.08 (644.66) ms、en 229.69 (272.93) ms。此项保留待获取 OneDrive 原件后复测。
   2026-12-07 已用 Discussion #34 原件实测（hyperfine 2.0.0，arm64，20 次测量 + 2 次预热）：中文维基语料.md（101,147,193 B，sha256=48c7120d2939…，270,337 节点，1 根行）全流程中位数 632.30 ms（P95 646.99 ms，峰值内存 685.3 MiB），open_ms 中位数 567.13（P95 579.55）ms、collapse_ms 中位数 3.88（P95 3.99）ms、expand_ms 中位数 26.52（P95 27.25）ms；英文 goodwiki_all.md（99,230,645 B，sha256=61872951a5ae…，248,316 节点，6,000 根行）全流程中位数 569.32 ms（P95 576.93 ms，峰值内存 680.7 MiB），open_ms 中位数 483.77（P95 490.01）ms、collapse_ms 中位数 21.29（P95 22.62）ms、expand_ms 中位数 30.17（P95 30.75）ms。
-x 设计并实现 1+6 模块化 GIF/MP4 全功能演示录制与合成脚本 +ui #mac @now @added(2026-12-06) @done(2026-12-06)
-x 优化跨级上钻定位、无起源落位与大纲向上滚动稳定性 +nav @now @added(2026-12-06) @done(2026-12-06)
+x 设计并实现 1+6 模块化 GIF/MP4 全功能演示录制与合成脚本 +ui #mac @now @added(2026-12-06) @done(2026-12-06) @id(75)
+x 优化跨级上钻定位、无起源落位与大纲向上滚动稳定性 +nav @now @added(2026-12-06) @done(2026-12-06) @id(76)
   2026-12-06 来自 Discussion #34 (#discussioncomment-20173510)：跨级点面包屑会清空 ZoomOrigin 链且无起源回退贴顶/贴底显得随机；title_settle 会在返回后引起轻微上偏；延迟行高从第 0 行线性精算导致滚动条抽动，且向上跨入未实测行时因估算误差产生跳变。
-x 精简并对称化跨平台快捷键，优化命令面板对齐并在 / 菜单展示快捷键 +keymap @now @added(2026-12-07) @done(2026-12-07)
+x 精简并对称化跨平台快捷键，优化命令面板对齐并在 / 菜单展示快捷键 +keymap @now @added(2026-12-07) @done(2026-12-07) @id(77)
   2026-12-07 收敛为 10 组对称对偶快捷键与 ⌘⌥1-3/0 层级折叠，对齐 Mac/Win/Linux/iPad，折叠格式子菜单，优化命令面板宽度与键帽对齐并在 / 菜单显示快捷键。
-x 统一修饰键显示顺序（⌘/Ctrl 置首），并以结构化 VisualIcon 统一 /、右键、设置与搜索面板图标及颜色圆点 +ui @now @added(2026-12-07) @done(2026-12-07)
+x 统一修饰键显示顺序（⌘/Ctrl 置首），并以结构化 VisualIcon 统一 /、右键、设置与搜索面板图标及颜色圆点 +ui @now @added(2026-12-07) @done(2026-12-07) @id(78)
   2026-12-07 修饰键固定为 cmd-ctrl-alt-shift-fn 顺序；引入结构化 VisualIcon 与更多 Lucide 图标，修复命令面板颜色空心圆并统一四大面板图标。
-x 重构 commands 三层架构：保留底层 CommandRegistry 原语，引入强类型 ActionId 单一静态表投影快捷键/命令面板/斜杠/图标/菜单，并清理 CommandSpec 冗余字段 +arch @now @added(2026-12-07) @done(2026-12-07)
-x 拆分并发布可复用基础 crate 到 crates.io（mathglyph、scrollmap、midrank、treeloom） +platform @now @added(2026-12-07) @done(2026-12-07)
+x 重构 commands 三层架构：保留底层 CommandRegistry 原语，引入强类型 ActionId 单一静态表投影快捷键/命令面板/斜杠/图标/菜单，并清理 CommandSpec 冗余字段 +arch @now @added(2026-12-07) @done(2026-12-07) @id(79)
+x 拆分并发布可复用基础 crate 到 crates.io（mathglyph、scrollmap、midrank、treeloom） +platform @now @added(2026-12-07) @done(2026-12-07) @id(80)
   2026-12-07 Why: 沉淀 Flowie 中具备独立通用价值的算法与渲染基建，回馈 Rust / GPUI / Local-first 社区，避免内部耦合阻碍复用。Keypoint: 暂定名 mathglyph / scrollmap / midrank / treeloom（2026-12-07 核实 crates.io 均未占用）；拆出的独立库采用 MIT OR Apache-2.0 双许可（flowie-app 维持 GPL-3.0-or-later）；优先留在 Flowie workspace 内通过 path 联合开发与回归测试，同步更新 deny.toml 白名单并确保 wasm32 与 cargo publish --dry-run 通过。
-  x 拆分 mathglyph（原 flowie-math：RaTeX 原生公式布局与 GPUI 渲染） @now @added(2026-12-07) @done(2026-12-07)
+  x 拆分 mathglyph（原 flowie-math：RaTeX 原生公式布局与 GPUI 渲染） @now @added(2026-12-07) @done(2026-12-07) @id(81)
     2026-12-07 Why: GPUI 生态缺少不依赖 WebView/图片光栅化的原生数学公式渲染器，且可避开已占用的 ratex-gpui（位图方案）与 ratex-render（官方库）命名冲突。Keypoint: 核心保持无 UI 依赖（MathLayout + ttf-parser 矢量轮廓提取与有界缓存），GPUI 的 MathElement 与无 m 字形字体回退（KaTeX_AMS/Size1-4）置于 optional gpui feature；需声明针对 gpui-pre 版本并避免与 Flowie 本地 gpui-pre-macos/web patch 裂出双版本，发布前检查 docs.rs 无头环境编译与 ratex-* 依赖许可兼容。
-  x 拆分 scrollmap（Fenwick 变高虚拟列表高度引擎与 GPUI 滚动条模型） @now @added(2026-12-07) @done(2026-12-07)
+  x 拆分 scrollmap（Fenwick 变高虚拟列表高度引擎与 GPUI 滚动条模型） @now @added(2026-12-07) @done(2026-12-07) @id(82)
     2026-12-07 Why: GPUI uniform_list 仅支持等高，超长变高列表在估算与拖拽滚动条时易跳动及触发 f32 Pixels 精度损失。Keypoint: 纯数学核心（heights.rs 的 Fenwick 前缀和、find(y)、拖拽 frozen 防抖与 splice 增量更新）零 UI 依赖且兼容 wasm32；剥离 flowie_core::BlockKind 行高估算留在 flowie-editor 适配层；若后续附带 gpui-overlay-scrollbar（scrollbar.rs）需剥离 Theme 耦合改传样式配置。
-  x 拆分 midrank（原 rank.rs：并发安全的 Base-62 Fractional Indexing） @now @added(2026-12-07) @done(2026-12-07)
+  x 拆分 midrank（原 rank.rs：并发安全的 Base-62 Fractional Indexing） @now @added(2026-12-07) @done(2026-12-07) @id(83)
     2026-12-07 Why: 协同列表与 Local-first 大纲需要支持任意插入且不重排兄弟节点的排序键，现有轻量移植常缺并发防撞设计。Keypoint: 保持 Base-62 ASCII 字典序（与 SQLite BINARY 一致）、正负变长整数前缀控制连续头尾插长度、4 位随机后缀避免离线并发撞 key 与 between 严格不变量；零重依赖、原生支持 wasm32，Flowie 侧可在 flowie-core::rank 保留薄转发与现有 proptest。
-  x 拆分 treeloom（无 IO 字段级 LWW 同步状态机与可移动树 CRDT 引擎） @now @added(2026-12-07) @done(2026-12-07)
+  x 拆分 treeloom（无 IO 字段级 LWW 同步状态机与可移动树 CRDT 引擎） @now @added(2026-12-07) @done(2026-12-07) @id(84)
     2026-12-07 Why: 重型文档 CRDT（automerge/loro）对结构化节点应用过重，而自研分布式移动树（并发成环破环、删后复生 Revival、父节点挂起 Waiting）与字段级 HLC 同步是通用难点。Keypoint: 抽取 flowie-core/hlc.rs + tree 拓扑语义与 flowie-sync 无 IO 状态机（Engine/RecordStore/base 比较与 lost_text 冲突留档），将 Node/NodeId/BlockKind 等 Flowie 业务字段泛型化为 Payload；保持 wasm32 与 no-default-features 兼容，Flowie 通过适配器映射本地 schema。
-x 打磨桌面端与 iOS 视觉细节并扩充深浅色及护眼主题 +ui @now @added(2026-12-07) @done(2026-12-07)
+x 打磨桌面端与 iOS 视觉细节并扩充深浅色及护眼主题 +ui @now @added(2026-12-07) @done(2026-12-07) @id(85)
   2026-12-07 针对桌面端与 iOS 全面视觉审查发现，收敛跨端设计令牌、修复截断与对齐破损，并扩充差异化深浅色及护眼主题。
-  x 扩充桌面端深浅色与护眼主题，修复底层控件配色、同心圆角与行内胶囊 @added(2026-12-07) @done(2026-12-07)
-  x 修复桌面端大纲页标题层级、左边缘对齐、图片卡片、侧边栏与行内查询排版 @added(2026-12-07) @done(2026-12-07)
-  x 修复桌面端设置页宽度坍缩、滚动留白、文本省略号、日历状态与二级页顶栏 @added(2026-12-07) @done(2026-12-07)
-  x 扩充 iOS 深浅色与护眼主题，修复安全区裁切、补全遮挡、大纲基线、键盘栏与 SVG 渲染 @added(2026-12-07) @done(2026-12-07)
-x 独立官网仓库重构（Astro + Starlight 绑定 flowie.org）与主仓文档解耦 +website @now @added(2026-12-07) @done(2026-12-07)
+  x 扩充桌面端深浅色与护眼主题，修复底层控件配色、同心圆角与行内胶囊 @added(2026-12-07) @done(2026-12-07) @id(86)
+  x 修复桌面端大纲页标题层级、左边缘对齐、图片卡片、侧边栏与行内查询排版 @added(2026-12-07) @done(2026-12-07) @id(87)
+  x 修复桌面端设置页宽度坍缩、滚动留白、文本省略号、日历状态与二级页顶栏 @added(2026-12-07) @done(2026-12-07) @id(88)
+  x 扩充 iOS 深浅色与护眼主题，修复安全区裁切、补全遮挡、大纲基线、键盘栏与 SVG 渲染 @added(2026-12-07) @done(2026-12-07) @id(89)
+x 独立官网仓库重构（Astro + Starlight 绑定 flowie.org）与主仓文档解耦 +website @now @added(2026-12-07) @done(2026-12-07) @id(90)
   2026-12-07 Why: 将官网从简单宣传页升级为低维护、高价值的产品中心（站内双语文档与搜索、自动聚合更新日志与 RSS、社区讨论区），同时剥离主仓 website/ 与公开用户文档以减轻单仓体积与构建耦合。Keypoint: 挂在个人账号 wesleyel 下新建独立官网仓（如 wesleyel/flowie-site），绑定已购入并由 Cloudflare 管理的域名 https://flowie.org；基于 Astro + Starlight 重构（root 英文 / + zh-cn 中文 /zh-cn/），保留历史路径兼容与旧 wesleyel.github.io/flowie/* 301 跳转。
-  x 初始化 Astro + Starlight 双语站点骨架、Pagefind 搜索与 Giscus 社区接入 @now @added(2026-12-07) @done(2026-12-07)
+  x 初始化 Astro + Starlight 双语站点骨架、Pagefind 搜索与 Giscus 社区接入 @now @added(2026-12-07) @done(2026-12-07) @id(91)
     2026-12-07 Why: 建立免后端维护的双语文档、全文搜索与文档内问答沉淀基础设施。Keypoint: 配置 root(en) 与 zh-cn 双语路由及 Flowie 浅/深水墨设计令牌；启用内置 Pagefind 中英静态全文搜索（⌘K）；在文档底部接入 wesleyel/flowie 的 GitHub Discussions Giscus 组件（repoId=R_kgDOVysuMQ，Q&A categoryId=DIC_kwDOVysuMc4DLZdw），将中英文同篇文档归一化到同一讨论映射并实时跟随主题深浅色与界面语言。
-  x 迁移并补齐中英双语用户手册、一页速查表与公开编译贡献文档 @now @added(2026-12-07) @done(2026-12-07)
+  x 迁移并补齐中英双语用户手册、一页速查表与公开编译贡献文档 @now @added(2026-12-07) @done(2026-12-07) @id(92)
     2026-12-07 Why: 替代原跳往 GitHub 源码的纯英文 Markdown 外链，为全平台用户与外部贡献者提供闭环双语查阅体验。Keypoint: 迁入并双语化 docs/guide/{usage,sync,mcp}.md 与 tutorial/{en,zh-CN}.md，新增跨平台快捷键与搜索/行内语法一页速查表（Cheat Sheet）；docs/dev/ 仅迁出公开编译与贡献相关内容（building、translations 及 CONTRIBUTING 指南），其余内部架构与维护规范（workspace、outline-navigation、ui-framework、versioning、icloud、releases、wiki）留在 flowie 主仓供维护者与 Agent 参考。
-  x 重构定制落地页、智能下载中心与自动聚合双语更新日志及 RSS @now @added(2026-12-07) @done(2026-12-07)
+  x 重构定制落地页、智能下载中心与自动聚合双语更新日志及 RSS @now @added(2026-12-07) @done(2026-12-07) @id(93)
     2026-12-07 Why: 零双写复用主仓 CHANGELOG*.md，提升下载稳定性与版更可订阅性。Keypoint: 构建期同步解析 wesleyel/flowie 的 CHANGELOG.md 与 CHANGELOG.zh-CN.md，生成带 #vX.Y.Z 锚点和分类徽章的双语 /changelog 时间线及 /rss.xml、/zh-cn/rss.xml；升级下载页（UA 首屏推荐 + 构建期全版本静态编译归档 + 同步方案对比）；迁移首页（含 #support）、竞品对比、隐私政策、使用条款、llms.txt 并保留 .html 历史路径别名。
-  x 打通跨仓自动同步流水线、/app/ 网页版产物解耦与 Cloudflare/Pages 部署 @now @added(2026-12-07) @done(2026-12-07)
+  x 打通跨仓自动同步流水线、/app/ 网页版产物解耦与 Cloudflare/Pages 部署 @now @added(2026-12-07) @done(2026-12-07) @id(94)
     2026-12-07 Why: 避免官网仓重复安装 Rust/wasm-opt 编译客户端，确保主仓发版或改日志后官网自动更新。Keypoint: flowie 主仓在 web/ 或相关 crate 更新及发版时产出预编译 flowie-web-dist 归档并通过 Deploy Hook 唤醒官网仓；官网仓构建时同步主仓 CHANGELOG*.md、拉取静态 Releases 归档并解压网页版至 /app/，跑完死链与锚点校验后部署至 https://flowie.org。
-  x 切换 flowie.org 入口并清理 flowie 主仓旧官网、用户文档与各端链接常量 @now @added(2026-12-07) @done(2026-12-07)
+  x 切换 flowie.org 入口并清理 flowie 主仓旧官网、用户文档与各端链接常量 @now @added(2026-12-07) @done(2026-12-07) @id(95)
     2026-12-07 Why: 完成单仓减负并保证客户端菜单、服务端跨域与商店元数据指向新域名且不断链。Keypoint: 删除主仓 website/ 与已迁出的 docs/guide/ 及公开编译/翻译文档；主仓 README.md 与 README.zh-CN.md 仅在顶部导航链接至 https://flowie.org 各栏目；同步更新桌面端与 iOS 的 WEBSITE_URL、appstore/fastlane 元数据、release-notes.sh、flowie-server 的 https://flowie.org Origin 白名单及截图脚本的 FLOWIE_WEBSITE_DIR 输出目录，并为旧 wesleyel.github.io/flowie/* 保留 301 重定向过渡。
-x 完成三套大纲性能基准复测，新增独立性能文档并移除散落的重复描述 +docs @now @added(2026-12-07) @done(2026-12-07)
-x 更新最新界面下的产品截图与 1+6 演示动图 +ui @now @added(2026-12-07) @done(2026-12-07)
-x 使用 Wrangler 完成 flowie-site 生产部署与域名绑定 +website @now @added(2026-12-07) @done(2026-12-07)
-x 迁移 App Store 发布素材与脚本至独立私有仓库，外部仓库命令与文档统一改为环境变量控制 +release @now @added(2026-12-07) @done(2026-12-07)
+x 完成三套大纲性能基准复测，新增独立性能文档并移除散落的重复描述 +docs @now @added(2026-12-07) @done(2026-12-07) @id(96)
+x 更新最新界面下的产品截图与 1+6 演示动图 +ui @now @added(2026-12-07) @done(2026-12-07) @id(97)
+x 使用 Wrangler 完成 flowie-site 生产部署与域名绑定 +website @now @added(2026-12-07) @done(2026-12-07) @id(98)
+x 迁移 App Store 发布素材与脚本至独立私有仓库，外部仓库命令与文档统一改为环境变量控制 +release @now @added(2026-12-07) @done(2026-12-07) @id(99)
   Why: 剥离公开仓内的商店元数据、截图框脚本与送审配置，杜绝跨仓库硬编码相对路径。Keypoint: 将 appstore/ 及打包/加框/预检脚本整体迁至 FLOWIE_PRIVATE_DIR，保留开源许可证模板与 PrivacyInfo.xcprivacy 于主仓；所有跨仓库脚本与说明统一改由 FLOWIE_REPO / FLOWIE_SITE_DIR / FLOWIE_PRIVATE_DIR / FLOWIE_TAP_REPO / FLOWIE_WIKI_URL 环境变量控制。
-x 重构行内胶囊交互、多行可展开反链与中文【【】引用触发 +editor @now @added(2026-12-07) @done(2026-12-07)
+x 重构行内胶囊交互、多行可展开反链与中文【【】引用触发 +editor @now @added(2026-12-07) @done(2026-12-07) @id(100)
   2026-12-07 解决长标题引用胶囊截断、无法选中复制与改别名、反链单行截断无悬浮预览及中文输入法【【】触发引用的问题。
-x 替换桌面端截图栈为基于 gpui/test-support 的无头 IPC 离屏渲染与自动化 +platform @now @added(2026-12-08) @done(2026-12-08)
+x 替换桌面端截图栈为基于 gpui/test-support 的无头 IPC 离屏渲染与自动化 +platform @now @added(2026-12-08) @done(2026-12-08) @id(101)
   2026-12-08 现有 screenshots 栈依赖真实可见窗口、osascript 查询 CGWindowID 与 screencapture -l，受物理 2x Retina 显示器、屏幕录制权限、窗口遮挡与鼠标意外悬停影响；改为 HeadlessAppContext + Metal/Wgpu 离屏渲染器（render_to_image）配合 IPC 确定性时钟与按键仿真，并同步迁移 $FLOWIE_PRIVATE_DIR/scripts/macos.py。
-x 修复大型大纲 ListState 重入借用闪退、搜索块选残留与多行报错公式失焦闪退 +editor @now @added(2026-12-08) @done(2026-12-08)
+x 修复大型大纲 ListState 重入借用闪退、搜索块选残留与多行报错公式失焦闪退 +editor @now @added(2026-12-08) @done(2026-12-08) @id(102)
   2026-12-08 >4096 行大纲在 DisplayPos 未建索引时于 List::prepaint -> render_row -> is_block_selected 内重入访问 ListState::logical_scroll_top 触发 RefCell 崩溃（全选、编辑任意行后按 Esc 单行块选、块选后搜索等均触发）；此外 mathglyph::MathElement 报错分支对含换行符的多行公式直接调用 shape_line 会触发 GPUI 断言闪退。
-x 收敛 TextField 回车与 Esc 冒泡语义，修复命令面板、快速跳转与设置搜索串扰 +ui @now @added(2026-12-08) @done(2026-12-08)
+x 收敛 TextField 回车与 Esc 冒泡语义，修复命令面板、快速跳转与设置搜索串扰 +ui @now @added(2026-12-08) @done(2026-12-08) @id(103)
   2026-12-08 TextField 在仅通过 cx.subscribe 监听而未显式设置 on_submit/on_escape 闭包时仍向上冒泡 edit.newline 与 search.escape，导致命令面板（77/81 个命令）与快速跳转按回车确认前先切裂当前编辑节点，设置页搜索框按 Esc 清空时穿透关闭整个设置页。
-x 虚拟化大纲侧边栏并消除打字与结构编辑时的内联查询全表扫描 +nav @now @added(2026-12-08) @done(2026-12-08)
+x 虚拟化大纲侧边栏并消除打字与结构编辑时的内联查询全表扫描 +nav @now @added(2026-12-08) @done(2026-12-08) @id(104)
   2026-12-08 24.8 万节点 goodwiki_all.md（6,000 顶层词条）下侧边栏未虚拟化且无缓存，打开暴涨 156 MB 内存并将每帧绘制拖至 ~60 ms；heights.rs::refresh_dirty_rows 每次打字都对 24.8 万行全文扫 {{（空耗 ~50 ms），且内联查询在回车新建节点等 structure_rev 变动时同步全表重扫。
-x 支持内联查询原地翻页 +nav @now @added(2026-12-08) @done(2026-12-08)
+x 支持内联查询原地翻页 +nav @now @added(2026-12-08) @done(2026-12-08) @id(105)
   2026-12-08 内联查询结果超过单页条数上限（20 条）时支持在节点下方直接按页切换浏览，同时保留跳转全局搜索入口，页码采用瞬态视图状态而不污染节点纯文本。
-x 统一引用、正文与公式的多行粘贴策略，并修复多行节点 Markdown 往返错入备注 +editor @now @added(2026-12-08) @done(2026-12-08)
+x 统一引用、正文与公式的多行粘贴策略，并修复多行节点 Markdown 往返错入备注 +editor @now @added(2026-12-08) @done(2026-12-08) @id(106)
   2026-12-08 向 Quote、Paragraph 及公式标记内粘贴多行文本（如多行 aligned 公式）时应保留在当前节点内而非按行拆成普通列表节点；同时修复 io::text 导出再导入多行正文时续行被误归入 note 字段导致多行公式断裂的问题。
-x 恢复编辑态公式下方实时预览 +editor @now @added(2026-12-08) @done(2026-12-08)
+x 恢复编辑态公式下方实时预览 +editor @now @added(2026-12-08) @done(2026-12-08) @id(107)
   2026-12-08 容错标红渲染已完成，剩下只有编辑态公式下方的实时预览：行内公式仅对光标所在公式展开源码并在下方预览，同行其余公式保持原地渲染，独立公式编辑时继续下方预览。
-x 支持模板自定义名称、斜杠缩写触发与模板管理面板（含 is:template 搜索） +editor @now @added(2026-12-08) @done(2026-12-08)
+x 支持模板自定义名称、斜杠缩写触发与模板管理面板（含 is:template 搜索） +editor @now @added(2026-12-08) @done(2026-12-08) @id(108)
   2026-12-08 支持为单行或多行模板设置独立显示名与 / 缩写触发词，补充 is:template 搜索谓词与模板管理面板以支持快速定位跳转源节点、改名设缩写与移除模板。
-x 支持桌面端全局快捷键呼出独立快捷录入浮窗（Quick Capture） +platform @now @added(2026-12-08) @done(2026-12-08)
+x 支持桌面端全局快捷键呼出独立快捷录入浮窗（Quick Capture） +platform @now @added(2026-12-08) @done(2026-12-08) @id(109)
   2026-12-08 支持在任意应用下通过可配置的系统级全局热键（及托盘菜单、应用内命令）呼出轻量浮动快捷录入面板，默认追加至今日日记并可切换目标节点；复用单一 DocumentSession 保证撤销栈、本地持久化与多端同步零分叉，草稿防误触丢失且兼容 Mac App Store 沙盒。
-x 实测问题 +editor @now @added(2026-12-08) @done(2026-12-08)
+x 实测问题 +editor @now @added(2026-12-08) @done(2026-12-08) @id(110)
   2026-12-08 基于无头 GPUI debug_api 桌面端全功能与边缘体验端到端测试及 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34) 两份 25–27 万节点维基真实语料性能实测归档的待修复项（编辑态多行公式实时容错预览已单独跟踪）。
-  x 修复设置等非大纲页面内 ⌘F 搜索与翻页快捷键失效的问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复设置等非大纲页面内 ⌘F 搜索与翻页快捷键失效的问题 @now @added(2026-12-08) @done(2026-12-08) @id(111)
     2026-12-08 SettingsPage 已实现 search.find 与 PageUp/PageDown/ScrollTop/ScrollBottom，但 key_contexts 仅声明 Settings 而默认快捷键绑定在 when: Outline 下，导致在设置页按 ⌘F 无反应且首次按 Esc 直接退出设置页（TrashPage、WhatsNewPage 等非大纲二级页同理排查）。
-  x 修复内置中英文教程中模板日期变量示例被指令解析器擦除的问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复内置中英文教程中模板日期变量示例被指令解析器擦除的问题 @now @added(2026-12-08) @done(2026-12-08) @id(112)
     2026-12-08 tutorial/{en,zh-CN}.md 中的 {{date}}、{{time}}、{{datetime}}、{{tomorrow}}、{{weekday}} 示例经 flowie_doc::tutorial::insert 处理时被当作未知指令替换为空串，新用户在内置教程中看到空白反引号。
-  x 异步化 [[ 行内引用补全过滤并避免首键同步构建全量 FindIndex @now @added(2026-12-08) @done(2026-12-08)
+  x 异步化 [[ 行内引用补全过滤并避免首键同步构建全量 FindIndex @now @added(2026-12-08) @done(2026-12-08) @id(113)
     2026-12-08 Discussion #34 的 24.8–27 万节点维基大纲下，InlineKind::Link 按键同帧同步执行 quick_find 且 has_page_label 在首键懒加载构建全量 FindIndex，阻塞主线程 456–611 ms；应切入 search_work 异步分片并避免首键同步建全表索引。
-  x 优化超大型大纲单步撤销（⌘Z）的视图刷新耗时 @now @added(2026-12-08) @done(2026-12-08)
+  x 优化超大型大纲单步撤销（⌘Z）的视图刷新耗时 @now @added(2026-12-08) @done(2026-12-08) @id(114)
     2026-12-08 24.8–27 万节点大纲下单步 ⌘Z 耗时 170–221 ms（明显慢于 Enter/Tab/移动节点的 16–38 ms），因 NodePage::on_history_applied 撤销后无条件走 refresh(true) 全量重建投影。
-  x 修复解绑快捷键时收藏与保存搜索 Toast 出现双空格断句的问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复解绑快捷键时收藏与保存搜索 Toast 出现双空格断句的问题 @now @added(2026-12-08) @done(2026-12-08) @id(115)
     2026-12-08 toast.starred 与 toast.search_saved 固定拼接 {shortcut} 占位符，当用户在设置中解绑 jump 等快捷键或无快捷键上下文触发时，会渲染出“按  跳转” / “—  to jump to it”的残缺双空格文案。
-  x 优化模板管理面板缩写输入框前导斜杠叠字显示并补充重复缩写冲突提示 @now @added(2026-12-08) @done(2026-12-08)
+  x 优化模板管理面板缩写输入框前导斜杠叠字显示并补充重复缩写冲突提示 @now @added(2026-12-08) @done(2026-12-08) @id(116)
     2026-12-08 TemplatesModal 缩写输入框左侧已有静态 / 前缀，用户输入 /abbr 时实时叠字显示为“/ /abbr”；此外为多个模板设置相同缩写时静默保存无冲突提示。
-  x 修复 debug_api 无头暗色主题识别、窗口尺寸更新、废纸篓按 ID 恢复与滚轮结算截断问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复 debug_api 无头暗色主题识别、窗口尺寸更新、废纸篓按 ID 恢复与滚轮结算截断问题 @now @added(2026-12-08) @done(2026-12-08) @id(117)
     2026-12-08 apply_shot_request 仅按名称子串猜测暗色导致 candlelight 等护眼暗色回退为浅色且未校验未知主题 id，常驻 IPC 下 shot.capture 的 size 参数未重设已开窗口；shot.trash_restore 通过 agent_node 校验拒绝废纸篓节点导致传 id 必败；settle_window 单帧后调用 wheel.stop() 截断平滑滚轮距离。
-  x 修复 Quick Capture 面板快捷键（⌘Enter/⌘⇧Enter/⌘⌫）与链接别名编辑器回车确认触发的 TextField 重入借用闪退 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复 Quick Capture 面板快捷键（⌘Enter/⌘⇧Enter/⌘⌫）与链接别名编辑器回车确认触发的 TextField 重入借用闪退 @now @added(2026-12-08) @done(2026-12-08) @id(118)
     2026-12-08 QuickCapturePanel::intercept_field_key 在 TextField::on_key_down 持有独占可变借用时同步调用 submit 与 clear_draft 重新读写 bullet_field/note_field，且 NodePage::open_alias_editor 在 on_submit/on_key_intercept 内同步调用 commit_alias_editor 读取 ed.field.read(cx)，导致按下 ⌘Enter、⌘⇧Enter、⌘⌫ 或 F2 改别名按回车时必现 GPUI double_lease_panic 主线程崩溃。
-  x 修复镜像节点完成状态/块类型/编号/灯箱图注未解析源节点及框选镜像虚拟子项越权误删原树的问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复镜像节点完成状态/块类型/编号/灯箱图注未解析源节点及框选镜像虚拟子项越权误删原树的问题 @now @added(2026-12-08) @done(2026-12-08) @id(119)
     2026-12-08 toggle_complete 与 set_kind_of_targets/斜杠块类型切换未通过 source(id) 作用于原节点，导致镜像按 ⌘Enter 静默失效、改块类型与原节点分叉；render_marker 未对虚拟 ID 做 resolve 且未跳过隐藏已完成项导致镜像内及隐藏待办后的有序编号错置为 1.；ImagePreviewModal 未取 source(id) 导致图片镜像全屏预览丢失图注；block_roots_in_tree 按 tree.parent 追溯虚拟子项回到原节点而非镜像，导致框选“镜像+虚拟子项”按 ⌘D 或删除时会误复制/误删原节点下的真实子项。
-  x 修复多节点框选在首尾边界执行缩进（Tab）与上下移动（⌘⇧↑/↓）时拆散层级或倒置顺序的问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复多节点框选在首尾边界执行缩进（Tab）与上下移动（⌘⇧↑/↓）时拆散层级或倒置顺序的问题 @now @added(2026-12-08) @done(2026-12-08) @id(120)
     2026-12-08 NodePage::indent 与 move_up/move_down 对多选节点逐项循环而缺少整体边界前置校验：框选首项及次项 [N1, N2] 按 Tab 时 N1 失败但 N2 被拆散缩进到 N1 下，框选顶部 [A, B] 按 ⌘⇧↑ 或底部 [C, D] 按 ⌘⇧↓ 时贴边项不动而后项越过前项导致顺序倒置。
-  x 修复聚焦页标题备注按 ↓ 困死、镜像备注开头按 ⌫ 误退回正文，以及撤销后丢失备注焦点或虚拟节点光标隐身的问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复聚焦页标题备注按 ↓ 困死、镜像备注开头按 ⌫ 误退回正文，以及撤销后丢失备注焦点或虚拟节点光标隐身的问题 @now @added(2026-12-08) @done(2026-12-08) @id(121)
     2026-12-08 NodePage::down 对 Target::Note(self.zoom) 未特判取首个子节点而调 neighbor 返回 None 导致光标困在页标题备注；backspace 与 escape 对备注判空未调 source(id) 导致镜像非空备注在 offset=0 按退格被踢回正文；Caret 与 on_history_applied 未记录/恢复 Note 目标导致备注内 ⌘Z 丢失备注焦点，且在镜像虚拟子项编辑后进入原节点页按 ⌘Z 时未 resolve 虚拟 ID 导致光标在画面隐身却仍可盲打，Quick Capture 提交后在主窗口 ⌘Z 也会清空主大纲原有编辑焦点。
-  x 修复嵌套行内格式开关误剥外层标记（**bold** 按 ⌘I 损坏为 *bold*）及快打后立即加粗/剪切被单步 ⌘Z 连并吞字的问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复嵌套行内格式开关误剥外层标记（**bold** 按 ⌘I 损坏为 *bold*）及快打后立即加粗/剪切被单步 ⌘Z 连并吞字的问题 @now @added(2026-12-08) @done(2026-12-08) @id(122)
     2026-12-08 markup::toggle_wrap 仅按前后缀匹配分隔符而未校验外侧相邻定界符，选中 **bold** 内文本按 ⌘I 或 $$x^2$$ 内按 ⌘⇧E 会误剥内层星号/美元符损坏原格式（且代码块内仍插入字面 **）；此外 format.wrap、颜色切换与行内 ⌘X 剪切直接走 commit_typing 未先 seal 历史，1.2s 内单次 ⌘Z 会将刚输入的整段文字一并清空。
-  x 修复按词移动与按词删除（⌥→/⌥←/⌥⌫）撕裂组合重音字素簇及颜色标记语法的问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复按词移动与按词删除（⌥→/⌥←/⌥⌫）撕裂组合重音字素簇及颜色标记语法的问题 @now @added(2026-12-08) @done(2026-12-08) @id(123)
     2026-12-08 prev_word/next_word 按 char 与 is_alphanumeric 步进（EditMap::offset_for_column 亦按 char_indices 计列），在含组合重音符如 cafe+U+0301 时按词选中删除会拆散字素簇残留孤立重音符，在 {red}|bar{/} 边界按 ⌥⌫ 会单独删掉 {red} 留下破损字面量 {/}。
-  x 合并 [[ 新建页面并插入链接为单步原子撤销，并在目标节点改名时同步或兜底默认链接标题 @now @added(2026-12-08) @done(2026-12-08)
+  x 合并 [[ 新建页面并插入链接为单步原子撤销，并在目标节点改名时同步或兜底默认链接标题 @now @added(2026-12-08) @done(2026-12-08) @id(124)
     2026-12-08 NodePage::link_to_new_page 将根节点创建与正文链接插入拆成两次历史提交，按一次 ⌘Z 仅删掉链接文本却在首页遗留孤立空白页；此外被引用节点改名后未重写或动态解析未设自定义别名的 [旧标题](flowie:id) 胶囊文本。
-  x 修复跨页跳转残留上一页 ⌘F 过滤词、搜索内反缩进条目闪消及隐藏已完成项时的焦点与搜索一致性问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复跨页跳转残留上一页 ⌘F 过滤词、搜索内反缩进条目闪消及隐藏已完成项时的焦点与搜索一致性问题 @now @added(2026-12-08) @done(2026-12-08) @id(125)
     2026-12-08 NodePage::switch_zoom 切换页面（如点击侧边栏）时未清空 self.query 导致新页面被旧搜索词静默过滤；搜索展开子项按 Shift+Tab 反缩进时未像 indent 那样保留可见性导致非匹配行编辑中途瞬间消失；开启隐藏已完成时对含子节点的父待办按 ⌘Enter 会将焦点跳入即将一并隐藏的子节点，且已完成父节点下的未完成子项在普通视图被隐藏却在搜索视图展示。
-  x 支持 date:/before:/after: 检索备注中的日期，并在日期胶囊识别中校验真实历法合法性 @now @added(2026-12-08) @done(2026-12-08)
+  x 支持 date:/before:/after: 检索备注中的日期，并在日期胶囊识别中校验真实历法合法性 @now @added(2026-12-08) @done(2026-12-08) @id(126)
     2026-12-08 search::Query::matches_with 的日期谓词仅扫描 node.text 而遗漏 node.note 中的日期（与全文及标签搜索行为不一致，日历圆点统计同理）；markup::date_len 与 journal::is_date 仅检查月 1..=12 和日 1..=31，导致 2025-02-29、2026-02-31 等不存在日期被渲染为日期胶囊并命中日期过滤。
-  x 修复热切换界面语言后搜索框占位符残留旧语言，以及 Quick Capture 底栏与右键删除菜单英文文案截断问题 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复热切换界面语言后搜索框占位符残留旧语言，以及 Quick Capture 底栏与右键删除菜单英文文案截断问题 @now @added(2026-12-08) @done(2026-12-08) @id(127)
     2026-12-08 SettingsPage 与 NodePage 的各搜索 TextField 仅在初始化时求值一次 t!(...)，运行期切换语言后占位符仍停留在旧语言；540px 宽的 Quick Capture 底栏英文快捷键提示末尾被截断为“⌘Backspace Cl...”，含子项节点的右键菜单删除文案被截断为“Delete (with 1 bullet be...”。
-  x 支持桌面端命令行 --help/-h/--version 输出并拦截未知 CLI 参数，避免静默忽略后直接拉起默认数据库窗口 @now @added(2026-12-08) @done(2026-12-08)
+  x 支持桌面端命令行 --help/-h/--version 输出并拦截未知 CLI 参数，避免静默忽略后直接拉起默认数据库窗口 @now @added(2026-12-08) @done(2026-12-08) @id(128)
     2026-12-08 run_desktop 仅匹配 mcp/shot/bench-ui 等固定参数而未校验未知标志，终端执行 flowie --help 或拼错参数如 --headles 时会静默忽略并直接打开默认数据库与桌面窗口。
-x 公式容错渲染：写错的公式原地标红渲染，不再整段退回源码 +editor @now @added(2026-12-08) @done(2026-12-08)
+x 公式容错渲染：写错的公式原地标红渲染，不再整段退回源码 +editor @now @added(2026-12-08) @done(2026-12-08) @id(129)
   2026-12-08 实时输入时公式几乎总是不完整，严格解析一出错预览就整段空白或整行红字；改用 RaTeX 单遍 throwOnError: false 容错解析，只把出错片段标红、其余照常排版，并保证严格模式能过的公式不被改动。
-- RaTeX 合入 throwOnError 后切回 crates.io 并发布 mathglyph +platform @later @added(2026-12-08)
+- RaTeX 合入 throwOnError 后切回 crates.io 并发布 mathglyph +platform @later @added(2026-12-08) @id(130)
   2026-12-08 mathglyph 目前通过 [patch.crates-io] 依赖 wesleyel/RaTeX fork（feat/throw-on-error），git 依赖进不了发布包，发布后会依赖没有 parse_tolerant 的 ratex-parser 0.1.16；等上游 PR erweixin/RaTeX#200 合并发版后去掉 patch、抬高依赖版本再发布。
-x flowie-ffi 的公式排版与校验接入容错渲染 +platform #ios @now @added(2026-12-08) @done(2026-12-08)
+x flowie-ffi 的公式排版与校验接入容错渲染 +platform #ios @now @added(2026-12-08) @done(2026-12-08) @id(131)
   2026-12-08 flowie-ffi 的 layout_math / validate_math 仍走严格排版，iOS 端写错的公式仍整段失败；桌面端已接入容错渲染，需决定 validate_math 是否仍报告语法错误。
-x RaTeX 容错解析：分组内的错误应在 & \\ \end 处就地恢复，不能整段退化为红色字面量 +editor @now @added(2026-12-08) @done(2026-12-08)
+x RaTeX 容错解析：分组内的错误应在 & \\ \end 处就地恢复，不能整段退化为红色字面量 +editor @now @added(2026-12-08) @done(2026-12-08) @id(132)
   2026-12-08 \begin{aligned} 中某一行含未闭合的 { 时（如 \frac{a 之后还有 \\ 和 \end{aligned}），throw_on_error: false 的单遍恢复会让未闭合分组吞掉后续行，错误冒到最外层后整段输入变成单个红色字面量；而这正是边写边改多行 aligned 公式的主要场景。旧的多遍方案在 & \\ } \end 设有同步点，错误只影响当前行。需在 fork 的 parser 分组解析处补同步点恢复，并让 mathglyph 的语料测试增加整段退化的质量断言（当前只检查有输出），同时更新上游 PR erweixin/RaTeX#200 说明。
-x 容错解析：\sqrt{ 等分组内的未闭合花括号仍会吞掉后续表格行 +editor @later @added(2026-12-08) @done(2026-12-08)
+x 容错解析：\sqrt{ 等分组内的未闭合花括号仍会吞掉后续表格行 +editor @later @added(2026-12-08) @done(2026-12-08) @id(133)
   2026-12-08 在 aligned 的某一行写 \sqrt{2 而不闭合时，分组路径（非参数扫描）不会在 \\ 处截断，后面的行并入根号内；\text{ 里嵌套 \sout{ 未闭合时整体变红（语料删括号变异 8/927）。\frac 这类参数路径已在同步点截断，需把同样的就地闭合补到分组解析。
-x 为容错渲染的语法错误公式捕获 ParseError 并增加 icon 悬停展开提示 +editor @now @added(2026-12-08) @done(2026-12-08)
+x 为容错渲染的语法错误公式捕获 ParseError 并增加 icon 悬停展开提示 +editor @now @added(2026-12-08) @done(2026-12-08) @id(134)
   2026-12-08 漏花括号、缺参数或未闭合环境等公式在容错模式下可正常排版且未必变红，需保留底层 ParseDiagnostic.message 并在公式旁展示警告图标，hover 展开查看具体 ParseError 与出错位置
-x iOS 斜杠补全支持读取同步的模板自定义名称与缩写 +editor #ios @now @added(2026-12-08) @done(2026-12-08)
+x iOS 斜杠补全支持读取同步的模板自定义名称与缩写 +editor #ios @now @added(2026-12-08) @done(2026-12-08) @id(135)
   2026-12-08 桌面端模板自定义名称与 /abbr 已存入同步偏好 templates，移动端无需新建管理面板，仅需经 flowie-ffi 透出 name 与 abbr 供 / 菜单匹配与展示。
-x 为 iOS 接入精简双语首次启动上手教程与设置页重开入口 +ui #ios @now @added(2026-12-08) @done(2026-12-08)
+x 为 iOS 接入精简双语首次启动上手教程与设置页重开入口 +ui #ios @now @added(2026-12-08) @done(2026-12-08) @id(136)
   2026-12-08 仅说明 iOS 已有的触控手势、Aa 格式面板、链接、镜像、模板、公式、速记与 iCloud 同步功能，不对标桌面版重教程；首次同步拉到既有大纲时自动丢弃未改动的预置教程。
-x 复用 NodePage 重构快捷录入面板并移除公式报错浮窗点击跳源码 +ui @now @added(2026-12-08) @done(2026-12-08)
+x 复用 NodePage 重构快捷录入面板并移除公式报错浮窗点击跳源码 +ui @now @added(2026-12-08) @done(2026-12-08) @id(137)
   2026-12-08 采用独立草稿 DocumentSession + 紧凑模式 NodePage + 主库只读补全桥接重构快捷录入，移除顶栏待办开关，支持置底底栏、原生滚动、全功能大纲编辑与 Cmd+Enter 保存，并移除公式语法提示浮窗无效的点击定位源码
-x Markdown 导入与多行粘贴在含字面量 $$ 的大型语料上跨条目误吞节点并触发二次扫描卡死 +editor @now @added(2026-12-08) @done(2026-12-08)
+x Markdown 导入与多行粘贴在含字面量 $$ 的大型语料上跨条目误吞节点并触发二次扫描卡死 +editor @now @added(2026-12-08) @done(2026-12-08) @id(138)
   2026-12-08 跑 just bench-wiki 时发现 21ea52c 的跨行 $$ 识别在 wiki-en.md（HBO 剧名 Arli$$）与 wiki-zh.md（用$$取代$、PHP $$var）上跨 19–48 万行误吞无关列表项并每行重扫导致 prepare 卡死 >8 分钟，无 $$ 的 25.5 MB Markdown 解析也从 21.4 ms 退化至 60.1 ms（2.8x）；clipboard::is_single_display_math_block 亦存在跨行边界歧义。具体跨行独立公式识别边界待讨论敲定。
-x 补全 Discussion #34 剩余性能基准（深层滚轮/跨级面包屑 + 公共维基 bench-wiki）并固化 +nav @now @added(2026-12-08) @done(2026-12-08)
+x 补全 Discussion #34 剩余性能基准（深层滚轮/跨级面包屑 + 公共维基 bench-wiki）并固化 +nav @now @added(2026-12-08) @done(2026-12-08) @id(139)
   2026-12-08 已在工作区 super_outline.rs 初版实测 ⌘Z 撤销、⌘A 全选、[[ 异步补全、{{query}} 共处编辑、24 万行缩放还原、7 行容错 aligned 公式与 1.9 万项侧栏；待补齐 24 万行深层滚轮连续步进、跨级面包屑跳退及 74 万/64 万节点公共维基 bench-wiki 复测。
-x Linux 全局快捷键改用纯 Rust x11rb 并通过 ashpd 接入 Wayland GlobalShortcuts 门户 +platform #linux @now @added(2026-12-08) @done(2026-12-08)
+x Linux 全局快捷键改用纯 Rust x11rb 并通过 ashpd 接入 Wayland GlobalShortcuts 门户 +platform #linux @now @added(2026-12-08) @done(2026-12-08) @id(140)
   2026-12-08 用工作区 Cargo.lock 已有的安全纯 Rust x11rb + xkeysym 替换 Linux X11 手写 dlopen/dlsym，并通过 ashpd 接入 XDG Desktop Portal GlobalShortcuts 支持 KDE/GNOME 48+/Hyprland 原生 Wayland 全局呼出，保留无门户环境下的 flowie --capture 回退提示
-x 拆分并抽取独立通用大纲导入导出库 outlinemd（Markdown / 缩进纯文本 / OPML） +platform @now @added(2026-12-08) @done(2026-12-08)
+x 拆分并抽取独立通用大纲导入导出库 outlinemd（Markdown / 缩进纯文本 / OPML） +platform @now @added(2026-12-08) @done(2026-12-08) @id(141)
   2026-12-08 Why: 将大纲 Markdown、缩进纯文本与 OPML 2.0 双向解析/序列化沉淀为零业务耦合的独立开源 crate（MIT OR Apache-2.0），统一左对齐跨行独立公式围栏规则并接入 crates.io 发布流水线。
-x 升级官网性能基准页为支持多版本对比的交互式图表，并打通发版自动采集同步脚本 +docs @now @added(2026-12-08) @done(2026-12-08)
+x 升级官网性能基准页为支持多版本对比的交互式图表，并打通发版自动采集同步脚本 +docs @now @added(2026-12-08) @done(2026-12-08) @id(142)
   2026-12-08 Why: 静态 Markdown 表格难以直观展示 1.4 ms 按键到数百毫秒冷启动的跨量级耗时及跨版本演进。在主仓维护结构化 docs/dev/benchmarks.json 与 just bench-record <version> 一键采集脚本，由 flowie-site 构建期自动同步并渲染支持版本选择、基线对比、对数/线性切换与演进趋势图的交互式看板。
-x 拆分官网性能架构独立页面，并精简重设计基准测试交互图表 +docs @now @added(2026-12-08) @done(2026-12-08)
-x 修复两个高行（如多行块级公式）下方新建节点时视口反向回滚并将新节点压到窗口最底边的问题 +editor @now @added(2026-12-08) @done(2026-12-08)
+x 拆分官网性能架构独立页面，并精简重设计基准测试交互图表 +docs @now @added(2026-12-08) @done(2026-12-08) @id(143)
+x 修复两个高行（如多行块级公式）下方新建节点时视口反向回滚并将新节点压到窗口最底边的问题 +editor @now @added(2026-12-08) @done(2026-12-08) @id(144)
   2026-12-08 来自 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34#discussioncomment-20230790)：commit_structure 在新行尚未首次布局（bounds_for_item 返回 None）时立即调用 scroll_to_reveal_item，而 gpui ListState::scroll_to_reveal_item 在 start_ix == scroll_top.item_ix（如视口顶锚点落在高公式下半段、goal_top 落在同一高公式上半段）时因 start_ix >= scroll_top.item_ix 误将 offset_in_item 反向回退。
-x 修复含折叠公式的多段编辑行中内部链接胶囊相邻文本吞并链接区间导致光标跳字的问题 +editor @now @added(2026-12-08) @done(2026-12-08)
+x 修复含折叠公式的多段编辑行中内部链接胶囊相邻文本吞并链接区间导致光标跳字的问题 +editor @now @added(2026-12-08) @done(2026-12-08) @id(145)
   2026-12-08 来自 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34#discussioncomment-20230790)：SegmentedLayout::effective_text_raw_range 使用闭区间 atom_for_edge 匹配 token 首尾边界，使紧邻链接胶囊前后的普通文本 token 吞并整个内部链接 raw_range，导致光标移动到 link.end 时仍被前驱 token 画在胶囊左侧并在下一次按右方向键时视觉跳过链接后首字符。
-x 修复超大型展开大纲拖拽移动节点触发 O(N^2) 线性扫描卡死与每像素全表遍历掉帧，并补充拖拽性能基准 +nav @now @added(2026-12-08) @done(2026-12-08)
+x 修复超大型展开大纲拖拽移动节点触发 O(N^2) 线性扫描卡死与每像素全表遍历掉帧，并补充拖拽性能基准 +nav @now @added(2026-12-08) @done(2026-12-08) @id(146)
   2026-12-08 来自 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34#discussioncomment-20230790)：NodePage 根容器 on_drag_move 每次鼠标移动遍历全量 this.rows，且批量展开 >4096 行后 DisplayPos.hint_range 跨度达数十万行导致 fast_window_lookup 退化为无上限线性扫描且永不触发建哈希表，单次拖拽事件触发 300 亿次比较卡死主线程近 10 秒；建表后每事件全表查 bounds_for_item 仍掉帧。一并在 super_outline.rs 补充大规模展开态拖拽基准。
-  x 修复镜像拖拽/缩进数据黑洞与虚拟行跨分支逃逸，补齐镜像防环与 reconcile 落点清理 @now @added(2026-12-08) @done(2026-12-08)
+  x 修复镜像拖拽/缩进数据黑洞与虚拟行跨分支逃逸，补齐镜像防环与 reconcile 落点清理 @now @added(2026-12-08) @done(2026-12-08) @id(147)
     2026-12-08 Discussion #34 拖拽结构化重构 Layer 3：Tree::move_to/indent 解析 source(parent) 与镜像防环，flowie_doc::drop 支持显示行祖先定位与多节点原子落点，reconcile 清空陈旧 drop
-  x 将 DisplayPos 升级为分块偏移索引并消除大纲行号反查隐式 O(N) 退化 @now @added(2026-12-08) @done(2026-12-08)
+  x 将 DisplayPos 升级为分块偏移索引并消除大纲行号反查隐式 O(N) 退化 @now @added(2026-12-08) @done(2026-12-08) @id(148)
     2026-12-08 Discussion #34 拖拽结构化重构 Layer 2：避免 250k+ 大纲单行增删即清空 NodeIdMap，收口 resolve_row_index_in / on_history_applied / resolve_anchor 线性扫描
-  x 重构 NodePage 为单一页面级拖拽几何命中器，补齐取消生命周期、边缘滚屏、搜索禁拖与多选整块拖拽 @now @added(2026-12-08) @done(2026-12-08)
+  x 重构 NodePage 为单一页面级拖拽几何命中器，补齐取消生命周期、边缘滚屏、搜索禁拖与多选整块拖拽 @now @added(2026-12-08) @done(2026-12-08) @id(149)
     2026-12-08 Discussion #34 拖拽结构化重构 Layer 1 & 4：移除逐行 on_drag_move 与窄栏冻结，支持 Esc/右键/失焦取消、跨 Session 隔离、上下边缘自动滚屏及 BlockSel 批量拖拽
-x 修复备注首尾行按 Shift+↑/↓ 无法将文本选区延伸至备注开头或末尾的问题 +editor @now @added(2026-12-08) @done(2026-12-08)
+x 修复备注首尾行按 Shift+↑/↓ 无法将文本选区延伸至备注开头或末尾的问题 +editor @now @added(2026-12-08) @done(2026-12-08) @id(150)
   2026-12-08 来自 Discussion #34 (https://github.com/wesleyel/flowie/discussions/34#discussioncomment-20230790) 复核备注跨节点扩选隔离设计时发现：维持鼠标拖选与键盘扩选隔离在备注内防误触，但 NodePage::extend_block 在延伸到首尾偏移 0/len 之前就对 Target::Note 提前返回，导致备注首行按 Shift+↑ 或末行按 Shift+↓ 无反应。
+x 精简桌面端构建的 GPUI 跨平台冗余特性与默认调试依赖 +platform @now @added(2026-12-08) @done(2026-12-08) @id(151)
+  2026-12-08 桌面端原先在所有非 wasm 目标统一开启 font-kit/wayland/x11/windows-manifest 并默认启用 debug-api（拉入 gpui/test-support 及 proptest 等 21 个测试依赖），导致跨平台无关构建脚本与测试支撑代码在日常构建中无谓编译并破坏 workspace 内 gpui 特性集复用。
+  x 按目标操作系统拆分 gpui 与 gpui_platform 的平台专属 feature @now @added(2026-12-08) @done(2026-12-08) @id(152)
+    2026-12-08 将 font-kit/runtime_shaders 仅限 macOS、wayland/x11 仅限 Linux/FreeBSD、windows-manifest 仅限 Windows，避免非 Windows 构建无谓编译 embed-resource 构建依赖链。
+  x 将 flowie-app 的 debug-api 移出默认 feature，并在 CI 独立覆盖 @now @added(2026-12-08) @done(2026-12-08) @id(153)
+    2026-12-08 日常 cargo build / cargo run 默认不再启用 gpui/test-support 及 proptest 等 21 个测试依赖，消除 workspace 内 gpui 双套特性重复编译；截图与帧率诊断按需通过 --features debug-api 启用，并在 CI 显式校验 debug-api 构建与单测。
+x 同步与外部改动的增量派生（批量合并、内容类远端记录免重建、精确 Outcome、mirror 守卫局部化） +sync @now @added(2026-12-09) @done(2026-12-09) @id(154)
+  2026-12-09 Why: 数据流审计发现同步每条远端记录都全量 reindex（首次同步 O(N²)），远端/agent 改动只报告结构变化导致整页重排，教程自带的 mirror 关闭了所有结构编辑的增量拼接。目标：外部改动与本地编辑一样走增量路径。
+  x 同步整批合并后一次应用到大纲 @added(2026-12-09) @done(2026-12-09) @id(155)
+  x 内容类远端记录跳过全量重建 @added(2026-12-09) @done(2026-12-09) @id(156)
+  x 远端改动生成精确 Outcome，文本类远端编辑走内容快路径 @added(2026-12-09) @done(2026-12-09) @id(157)
+  x mirror 守卫局部化，教程 mirror 不再关闭结构编辑的增量拼接 @added(2026-12-09) @done(2026-12-09) @id(158)
+- 数据流性能架构后续：统一变更流与视图永远拼接 +perf @later @added(2026-12-09) @id(159)
+  2026-12-09 Why: 数据流审计（同步/核心模型/展示管线/渲染搜索四路）发现外部改动、批量操作与渲染普遍退化为 O(N) 全量路径；首批（同步整批合并、内容类远端免重建、精确远端 Outcome、mirror 守卫局部化）已落地，余下按收益排序记录于子任务。
+  x Outcome 携带变更清单，同步/agent/导入的结构改动也走增量拼接，并去掉 agent 跟随编辑的二次 refresh_reset @added(2026-12-09) @done(2026-12-09) @id(160)
+  x 远端放置类变更复用 put 的增量分支；revived/moved 判定改为局部，消除一次冲突后永久全量 reindex @added(2026-12-09) @done(2026-12-09) @id(161)
+  x 每节点 changed_rev 列替代 256 条 recent_records 窗口，消费者掉队时打补丁而非重建 @added(2026-12-09) @done(2026-12-09) @id(162)
+  x 宽父节点：rank_bounds 只读邻居、二分删除、删除计数 relist，新增 trash_many / move_many @added(2026-12-09) @done(2026-12-09) @id(163)
+  x 高度细化改为 idle 任务，glyph 缓存改 FxHashMap，RowKey 按内容戳缓存，不再每帧整窗自旋 @added(2026-12-09) @done(2026-12-09) @id(164)
+  x 搜索模式下外部改动与折叠走切片过滤；QuickFind 语料与 Ctrl+F 扫描移到后台执行器 @added(2026-12-09) @done(2026-12-09) @id(165)
+  x 行富文本缓存与 cached 视图（侧栏/头部/滚动条），AppShell 不再无条件 notify @added(2026-12-09) @done(2026-12-09) @id(166)
+  x 去掉 4096 行与 32 条变更上限；ListState 带尺寸提示 splice；长期以 SumTree 可见行树取代 flatten→diff @added(2026-12-09) @done(2026-12-09) @id(167)
+  x Web OPFS 去抖合并导出；写线程把同步元数据并入同一事务；sync bases 懒加载与后台打开工作区 @added(2026-12-09) @done(2026-12-09) @id(168)
+  x 新增同步基准（首次同步、千条远端批次、单条远端编辑）与 mirror/宽父/搜索中编辑场景基准 @added(2026-12-09) @done(2026-12-09) @id(169)
+  - Ctrl+F 过滤扫描移到后台执行器（基于 Send 的大纲文字快照） @later @added(2026-12-09) @id(170)
+    FilterRows 需要 &Tree，Tree 非 Send；需先做可在后台读取的 SearchCorpus 快照（id、父索引、深度、标志、文字 arena），按覆盖层修补而非重建
+  - 侧栏与行改为 cached 视图，屏外改动不重绘整窗 @later @added(2026-12-09) @id(171)
+    实测（release）：原生菜单构建约 20µs/帧，主题解析约 1.4µs，配置克隆约 0.1µs，不值得改。
+    NodePage 对每个外部改动都 notify；要跳过屏外改动的重绘，Outcome 需带出链接变化（反链计数、页脚、内联查询都依赖屏外内容）。
+    真正的收益在 GPUI cached 视图：侧栏改为实体并 .cached()，行视图按测得高度 cached，需显式 notify 接线。
+  - ListState 带尺寸提示的 splice（需修补 gpui-pre），大块插入不再重置列表 @later @added(2026-12-09) @id(172)
+    gpui-pre 的 ListState::splice 只插入无尺寸提示的项（has_unknown_height），所以插入超过 200 行仍用 reset_with_uniform_height 重建两遍 SumTree 并丢掉已测高度；需给 gpui-pre 打补丁加带尺寸提示的 splice。
+    长期：以 SumTree 可见行树取代 flatten→diff。
+  - 把同步 bases 移出内存（合并时从数据库读取或紧凑存储）：每条约 830 B JSON，2 万条的大纲多占约 25 MB +perf @added(2026-12-09) @id(173)
+  - 撤销步骤共享文本（Value::Text/Note 用 Arc<str>，相邻步骤共享 after/before）与打字快速路径：长代码块 2000 步撤销最坏约 80 MB +perf @added(2026-12-09) @id(174)
+  - persist 借用写入：take_dirty 不再在主线程克隆脏节点（大导入约数十 ms） +perf @added(2026-12-09) @id(175)
+x 桌面端新增自动版本更新与双语更新说明提示，并将最新包与更新清单托管至 Cloudflare R2 (media.flowie.org) 与官网 +release #app #web @now @added(2026-12-09) @done(2026-12-09) @id(176)
+  复用 ureq、sha2 与 self-replace，Mac App Store 沙盒版自动屏蔽外部更新，支持设置中勾选接收 -rc 候选版。

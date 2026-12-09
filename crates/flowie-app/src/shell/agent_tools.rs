@@ -501,7 +501,7 @@ impl AppShell {
             return;
         }
         let parent = self.session.read(cx).ws.tree.parent(target);
-        self.session.update(cx, |sess, _| {
+        let expanded = self.session.update(cx, |sess, _| {
             let mut expanded = false;
             for a in sess.ws.tree.ancestors(target) {
                 if sess.ws.tree.node(a).collapsed {
@@ -513,6 +513,7 @@ impl AppShell {
                 sess.ws.tree.take_journal();
                 sess.ws.persist();
             }
+            expanded
         });
         let cur_zoom = self.page_host.read(cx).current_zoom(cx);
         let in_view = {
@@ -527,11 +528,15 @@ impl AppShell {
         } else {
             self.page_host.update(cx, |ph, cx| {
                 ph.node_page.update(cx, |np, cx| {
+                    // The commit already spliced the agent's rows in; read the page again only
+                    // for what it didn't see: branches unfolded here, or search results left.
                     if !np.query.is_empty() && np.display_index(target).is_none() {
                         np.query.clear();
+                        np.refresh_reset(cx);
+                    } else if expanded || np.display_index(target).is_none() {
+                        np.refresh(false, cx);
                     }
-                    np.refresh_reset(cx);
-                    np.reveal(target);
+                    np.reveal_followed(target);
                 });
             });
         }

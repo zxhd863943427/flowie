@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Run Flowie's release benchmark suite and record a versioned snapshot in docs/dev/benchmarks.json.
 
+Suites: flowie-core large_outline (scale 5 and 20), flowie-app super_outline, flowie-doc
+sync_outline, and the hyperfine Wikipedia harness (skippable with --skip-wiki).
+
 Examples:
   just bench-record                        # uses [workspace.package] version in Cargo.toml
   just bench-record 1.3.0                  # explicit version tag (v1.3.0)
@@ -60,6 +63,22 @@ def ms(val: str) -> float:
     if not m:
         raise ValueError(f"expected ms timing, got {val!r}")
     return round(float(m.group(1)), 1)
+
+
+def mb(val: str) -> float:
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*MB", val)
+    if not m:
+        raise ValueError(f"expected MB value, got {val!r}")
+    return round(float(m.group(1)), 1)
+
+
+def step(m: dict[str, tuple[str, str]], pattern: str) -> tuple[str, str]:
+    """The one step whose label matches `pattern` in full: for labels that carry a count,
+    like `first sync: send 20199 records`."""
+    hits = [v for k, v in m.items() if re.fullmatch(pattern, k)]
+    if len(hits) != 1:
+        raise KeyError(f"expected one step matching {pattern!r}, found {len(hits)}")
+    return hits[0]
 
 
 def read_workspace_version() -> str:
@@ -209,8 +228,34 @@ def parse_app_run(out: str) -> tuple[dict, dict]:
         "sidebar_19k_open": ms(m["PageHost::new + open ~19k-item virtualized sidebar + render"][0]),
         "sidebar_19k_warm": ms(m["warm render with ~19k-item virtualized sidebar open"][0]),
         "sidebar_19k_typing": ms(m["typing edit while ~19k-item virtualized sidebar open + render"][0]),
+        "outside_edit_1_in_search": ms(m["outside edit of 1 row while searching + render"][0]),
+        "outside_edit_200_in_search": ms(step(m, r"outside edit of \d{2,} rows while searching \+ render")[0]),
+        "wide_parent_create": ms(m["create among Wikipedia's children + render"][0]),
+        "wide_parent_move_down": ms(m["move_down among Wikipedia's children + render"][0]),
+        "wide_parent_delete": ms(m["delete among Wikipedia's children + render"][0]),
+        "mirror_50_create": ms(m["mirror one bullet into 50 places + render"][0]),
+        "mirror_50_typing": ms(m["typing in a bullet with 50 mirrors + render"][0]),
     }
     return app, ext
+
+
+def parse_sync_run(out: str) -> dict:
+    """`flowie-doc --bench sync_outline`: two outlines syncing through an in-memory server."""
+    m, _ = parse_md_table(out)
+    return {
+        "records": int(m["sent"][1]),
+        "first_sync_send": ms(step(m, r"first sync: send \d+ records")[0]),
+        "first_sync_receive": ms(step(m, r"first sync: receive \d+ records")[0]),
+        "save_received": ms(m["save what it received"][0]),
+        "open_synced": ms(m["open the synced outline"][0]),
+        "send_1k": ms(step(m, r"send \d+ edited records")[0]),
+        "receive_1k": ms(step(m, r"receive \d+ remote edits")[0]),
+        "send_one": ms(m["send one edit"][0]),
+        "receive_one": ms(m["receive one remote edit"][0]),
+        "idle_round": ms(m["an idle sync round"][0]),
+        "heapUnsyncedMb": mb(m["one outline, unsynced"][1]),
+        "heapSyncedMb": mb(m["one synced outline (its sync bases included)"][1]),
+    }
 
 
 def parse_wiki_report(report_dir: Path) -> dict:
@@ -272,6 +317,8 @@ def validate_store(data: dict) -> None:
         assert ver not in seen, f"duplicate version {ver}"
         seen.add(ver)
         assert isinstance(r.get("app"), dict), f"{ver}: missing app section"
+        # Snapshots before the sync suite existed have none.
+        assert r.get("sync") is None or isinstance(r["sync"], dict), f"{ver}: sync section must be an object"
 
 
 def main() -> None:
@@ -307,6 +354,9 @@ def main() -> None:
     out_app = run_cmd(["cargo", "bench", "-p", "flowie-app", "--bench", "super_outline"])
     app, app_ext = parse_app_run(out_app)
 
+    out_sync = run_cmd(["cargo", "bench", "-p", "flowie-doc", "--bench", "sync_outline"])
+    sync = parse_sync_run(out_sync)
+
     prev_latest = next((r for r in store["releases"] if r.get("version") == version), None) or store["releases"][0]
     if args.skip_wiki:
         wiki_public = prev_latest.get("wikiPublic")
@@ -339,6 +389,7 @@ def main() -> None:
         "core": core,
         "app": app,
         "appExtended": app_ext,
+        "sync": sync,
         "wikiPublic": wiki_public,
         "wikiDiscussion": wiki_disc,
     }

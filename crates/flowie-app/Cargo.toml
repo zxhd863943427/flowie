@@ -20,10 +20,10 @@ path = "src/main.rs"
 test = false
 
 [features]
-default = ["debug-api"]
-# Headless & live GPUI screenshot, keystroke & frame-telemetry debug API (`flowie shot`,
-# `flowie bench-ui`, `shot.*` IPC, and `flowie_debug_*` MCP tools). Excluded cleanly under
-# `--no-default-features` for Web, GitHub Release, and Mac App Store builds.
+default = []
+# Opt-in headless & live GPUI screenshot, keystroke & frame-telemetry debug API (`flowie shot`,
+# `flowie bench-ui`, `shot.*` IPC, and `flowie_debug_*` MCP tools). Off by default so everyday
+# dev, Web, GitHub Release, and Mac App Store builds skip GPUI's `test-support` dependency tree.
 debug-api = [
     "flowie-ui/debug-api",
     "gpui/test-support",
@@ -50,8 +50,6 @@ serde_json = "1"
 futures = "0.3"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["font-kit", "wayland", "x11", "windows-manifest"] }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 flowie-core = { path = "../flowie-core", default-features = false, features = ["store", "writer-thread"] }
 flowie-doc = { path = "../flowie-doc", default-features = false, features = ["native"] }
 # iCloud sync on macOS (a no-op elsewhere: it builds without its Swift bridge).
@@ -93,6 +91,12 @@ web-sys = { version = "0.3", features = [
 ] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
@@ -101,7 +105,7 @@ winresource = "0.1"
 
 # `#[gpui::test]` / `TestAppContext` for page and session tests (no window server needed).
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
 flowie-bench-support = { path = "../flowie-bench-support" }
 
 [[bench]]

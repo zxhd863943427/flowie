@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `Engine::on_fetched` and `Engine::on_saved` merge every record of a batch first (a record that comes twice merges with its first version) and hand them to `RecordStore::apply` in one call, followed by their bases, so stores that derive a view from their records derive it once per batch.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

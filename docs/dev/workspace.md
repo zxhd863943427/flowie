@@ -34,7 +34,7 @@ A Rust Cargo workspace, plus Swift for Apple platforms (`apple/`) and a thin Typ
 - `commands/`: command execution primitives (`CommandRegistry`), static user action metadata (`ActionId` / `ACTIONS`), and keymap, menu, `/` slash, and palette projections.
 - `agent/`: the MCP server (<https://flowie.org/guide/mcp/>); its outline operations run on `AppShell` in `shell/agent_tools.rs`.
 - `overlays/`, `share/`: floating overlays and modals, `.flowie` import/export.
-- `debug_api/`: headless & live GPUI offscreen screenshot, keystroke simulation, and frame-pacing debug API (`debug-api` default feature; excluded via `--no-default-features` for Web and release builds).
+- `debug_api/`: headless & live GPUI offscreen screenshot, keystroke simulation, and frame-pacing debug API (opt-in `debug-api` feature; omitted from default, Web, and release builds).
 - `config/`, `platform/`, `components/`, `text/`, `ui/`, `i18n.rs`, `image.rs`, `command_schema.rs` *(flowie-ui)*: settings, platform glue, UI building blocks, translations. Themes, fonts and sizes are described in [UI Framework](ui-framework.md).
 
 An edit goes through `DocumentSession` into `Workspace`, which records undo, queues the database write and marks sync state; the page then re-renders.

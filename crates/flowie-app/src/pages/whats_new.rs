@@ -50,36 +50,7 @@ fn sections(md: &str) -> Vec<Release> {
 }
 
 pub fn compare(a: &str, b: &str) -> Option<Ordering> {
-    fn parse(v: &str) -> Option<([u64; 3], Option<Vec<String>>)> {
-        let v = v.trim().trim_start_matches('v');
-        let (core, pre) = match v.split_once('-') {
-            Some((c, p)) => (c, Some(p.split('.').map(String::from).collect())),
-            None => (v, None),
-        };
-        let mut nums = core.split('.').map(|n| n.parse::<u64>().ok());
-        let out = [nums.next()??, nums.next()??, nums.next()??];
-        Some((out, pre))
-    }
-    let (a, b) = (parse(a)?, parse(b)?);
-    Some(a.0.cmp(&b.0).then_with(|| match (&a.1, &b.1) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (Some(x), Some(y)) => {
-            for (p, q) in x.iter().zip(y) {
-                let o = match (p.parse::<u64>(), q.parse::<u64>()) {
-                    (Ok(m), Ok(n)) => m.cmp(&n),
-                    (Ok(_), Err(_)) => Ordering::Less,
-                    (Err(_), Ok(_)) => Ordering::Greater,
-                    (Err(_), Err(_)) => p.cmp(q),
-                };
-                if o != Ordering::Equal {
-                    return o;
-                }
-            }
-            x.len().cmp(&y.len())
-        }
-    }))
+    crate::services::updater::compare_semver(a, b)
 }
 
 fn translation(code: &str) -> Option<&'static str> {
@@ -139,6 +110,62 @@ fn release_for(cargo: &str, changelog: &str) -> String {
         .unwrap_or_else(|| cargo.to_string())
 }
 
+fn body_items(body: &str) -> Vec<Item> {
+    let mut items: Vec<Item> = Vec::new();
+    let mut group: Option<usize> = None;
+    for block in blocks(body) {
+        match block {
+            Block::Heading(text) => {
+                group = Some(items.len());
+                items.push(Item::new(&text));
+            }
+            Block::Para(text) | Block::Item(text) => {
+                let children = match group {
+                    Some(idx) => &mut items[idx].children,
+                    None => &mut items,
+                };
+                children.push(Item::new(&text));
+            }
+            Block::SubItem(text) => {
+                let children = match group {
+                    Some(idx) => &mut items[idx].children,
+                    None => &mut items,
+                };
+                if let Some(parent) = children.last_mut() {
+                    parent.children.push(Item::new(&text));
+                } else {
+                    children.push(Item::new(&text));
+                }
+            }
+        }
+    }
+    items
+}
+
+pub fn release_body_tree(body: &str) -> Tree {
+    let mut tree = Tree::new();
+    let items = body_items(body);
+    if !items.is_empty() {
+        tree.insert_items(ROOT, 0, &items);
+        tree.take_journal();
+    }
+    tree
+}
+
+pub fn release_versions_tree(versions: &[(&str, &str, &str)]) -> Tree {
+    let mut tree = Tree::new();
+    for (index, &(version, date, body)) in versions.iter().enumerate() {
+        let label = if date.is_empty() { version.to_string() } else { format!("{version} · {date}") };
+        let mut node = Item::new(&label);
+        node.children = body_items(body);
+        tree.insert_items(ROOT, index, &[node]);
+    }
+    if !versions.is_empty() {
+        tree.take_journal();
+    }
+    tree
+}
+
 fn notes_tree(locale: &str, new_after: Option<&str>) -> Tree {
     let mut tree = Tree::new();
     for (index, release) in releases(locale).into_iter().enumerate() {
@@ -153,33 +180,7 @@ fn notes_tree(locale: &str, new_after: Option<&str>) -> Tree {
         }
         let mut version = Item::new(&title);
         version.collapsed = index > 0 && !is_new;
-        let mut group: Option<usize> = None;
-        for block in blocks(&release.body) {
-            match block {
-                Block::Heading(text) => {
-                    group = Some(version.children.len());
-                    version.children.push(Item::new(&text));
-                }
-                Block::Para(text) | Block::Item(text) => {
-                    let children = match group {
-                        Some(idx) => &mut version.children[idx].children,
-                        None => &mut version.children,
-                    };
-                    children.push(Item::new(&text));
-                }
-                Block::SubItem(text) => {
-                    let children = match group {
-                        Some(idx) => &mut version.children[idx].children,
-                        None => &mut version.children,
-                    };
-                    if let Some(parent) = children.last_mut() {
-                        parent.children.push(Item::new(&text));
-                    } else {
-                        children.push(Item::new(&text));
-                    }
-                }
-            }
-        }
+        version.children = body_items(&release.body);
         tree.insert_items(ROOT, index, &[version]);
     }
     tree.take_journal();
@@ -349,9 +350,9 @@ fn blocks(body: &str) -> Vec<Block> {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(h) = trimmed.strip_prefix("### ") {
+        if let Some(h) = trimmed.strip_prefix("### ").or_else(|| trimmed.strip_prefix("## ")) {
             out.push(Block::Heading(h.to_string()));
-        } else if let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+        } else if let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).or_else(|| line.strip_prefix("• ")) {
             out.push(Block::Item(item.trim().to_string()));
         } else if line.starts_with(' ') {
             if let Some(sub) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {

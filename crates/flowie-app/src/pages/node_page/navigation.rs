@@ -433,6 +433,7 @@ impl NodePage {
         self.title_settle_suppressed.set(false);
         self.restored_top = None;
         self.reveal_input_caret = false;
+        self.follow_row = None;
         self.heights.note_scroll();
     }
 
@@ -461,6 +462,7 @@ impl NodePage {
     pub(super) fn restore_top(&mut self, top: gpui::ListOffset) {
         self.wheel.stop();
         self.follow_edit = 0;
+        self.follow_row = None;
         self.child_placement = None;
         self.title_settle = None;
         self.restored_top = Some(top);
@@ -548,10 +550,12 @@ impl NodePage {
         self.title_settle_suppressed.set(false);
         self.title_settle = None;
         self.follow_edit = 0;
+        self.follow_row = None;
         self.wheel.stop();
         self.zoom = id;
         if id != from {
             self.expanded_backlinks.clear();
+            self.footer_shown = super::footer::FOOTER_PAGE;
             self.expanded_backlink_texts.clear();
             self.query.clear();
             self.search_field.update(cx, |f, cx| {
@@ -722,7 +726,7 @@ impl NodePage {
             } else {
                 std::sync::Arc::default()
             },
-            keep_visible: if has_query { self.editing_node() } else { None },
+            keep_visible: if has_query { self.editing_node().filter(|&id| self.search_keep == Some(id)) } else { None },
         }
     }
 
@@ -747,6 +751,18 @@ impl NodePage {
         self.set_block_only(None, cx);
         self.query = q.clone();
         self.search_sticky_nodes.clear();
+        // A new query shows what matches it. The bullet being edited stays only if it matches:
+        // an edit can't go on in a bullet the results leave out.
+        self.search_keep = None;
+        if let Some(id) = self.editing_node().filter(|_| !q.is_empty()) {
+            let query = self.parse_query(&q, cx);
+            let s = self.session.read(cx);
+            if s.ws.tree.contains(id) && query.matches(s.ws.tree.node(id)) {
+                self.search_keep = Some(id);
+            } else {
+                self.set_edit_only(None, cx);
+            }
+        }
         if self.query.is_empty() {
             self.search_expanded.clear();
         }
@@ -761,6 +777,13 @@ impl NodePage {
     }
 
     pub(super) fn filter_rows(&mut self, cx: &mut Context<Self>) {
+        self.filter_rows_keeping(true, cx);
+    }
+
+    /// Read search results again across idle slices on large outlines. `reset_list` starts the
+    /// list (and its heights) over, for a new query; a change under the same query keeps them
+    /// and splices the rows that differ.
+    pub(super) fn filter_rows_keeping(&mut self, reset_list: bool, cx: &mut Context<Self>) {
         self.search_task = None;
         let opts = self.view_options(cx);
         let tree = &self.session.read(cx).ws.tree;
@@ -790,12 +813,12 @@ impl NodePage {
                     self.search_task = Some(search_work::schedule(cx, move |this, cx| {
                         let tree = &this.session.read(cx).ws.tree;
                         if tree.revision() != revision || this.rows_gen != base_rows_gen {
-                            this.filter_rows(cx);
+                            this.filter_rows_keeping(reset_list, cx);
                             return true;
                         }
                         let rows = flowie_core::flatten::refine_filtered_rows(tree, &this.rows, &query, &prev_query, keep_visible);
                         this.highlight_terms = highlights.clone();
-                        this.apply_rows(rows, false, true, cx);
+                        this.apply_rows(rows, false, reset_list, cx);
                         this.last_completed_search = Some(CompletedSearch {
                             rows_gen: this.rows_gen,
                             zoom,
@@ -830,7 +853,7 @@ impl NodePage {
             self.search_task = Some(search_work::schedule(cx, move |this, cx| {
                 let tree = &this.session.read(cx).ws.tree;
                 if tree.revision() != revision {
-                    this.filter_rows(cx);
+                    this.filter_rows_keeping(reset_list, cx);
                     return true;
                 }
                 if !search_work::run_slice(|n| scan.as_mut().unwrap().advance(tree, n)) {
@@ -839,7 +862,7 @@ impl NodePage {
                 let (rows, virtuals) = scan.take().unwrap().finish();
                 this.session.update(cx, |s, _| s.ws.tree.add_virtuals(virtuals));
                 this.highlight_terms = highlights.clone();
-                this.apply_rows(rows, false, true, cx);
+                this.apply_rows(rows, false, reset_list, cx);
                 this.last_completed_search = clean_search.then(|| CompletedSearch {
                     rows_gen: this.rows_gen,
                     zoom,

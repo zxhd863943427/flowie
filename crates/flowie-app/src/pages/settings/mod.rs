@@ -28,6 +28,7 @@ use crate::pages::{
 use crate::platform;
 use crate::services::file_service::FileService;
 use crate::services::session::{DocumentSession, SessionEvent};
+use crate::services::updater::{UpdateEvent, UpdateService};
 use crate::text::selectable::SelectableText;
 use crate::ui::styled::v_flex;
 use crate::ui::theme::ActiveTheme;
@@ -56,6 +57,8 @@ pub struct SettingsPage {
     /// Installed font families, read when a picker first opens.
     font_names: Option<std::rc::Rc<Vec<gpui::SharedString>>>,
     labels: HashMap<&'static str, Entity<SelectableText>>,
+    updater: Option<Entity<UpdateService>>,
+    updater_sub: Option<gpui::Subscription>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -237,6 +240,8 @@ impl SettingsPage {
             font_search_field,
             font_names: None,
             labels: HashMap::new(),
+            updater: None,
+            updater_sub: None,
             _subscriptions: vec![
                 sub_author,
                 sub_server,
@@ -248,6 +253,17 @@ impl SettingsPage {
                 sub_session,
             ],
         }
+    }
+
+    pub fn set_updater(&mut self, updater: Entity<UpdateService>, cx: &mut Context<Self>) {
+        let sub = cx.subscribe(&updater, |_, _, ev: &UpdateEvent, cx| {
+            if matches!(ev, UpdateEvent::StateChanged) {
+                cx.notify();
+            }
+        });
+        self.updater = Some(updater);
+        self.updater_sub = Some(sub);
+        cx.notify();
     }
 
     pub fn set_tab(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {

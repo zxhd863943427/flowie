@@ -10,169 +10,169 @@ Homebrew cask follows the newest version, including candidates.
 
 ## [Unreleased]
 
+### Added
+
+- **Updates**
+  - **Auto-check**: Desktop and `flowie.org` check for new releases quietly in the background with an unobtrusive top banner.
+  - **Release notes window**: Click the banner to read what's new—including any versions missed since your last update on open-source builds—and update in one click (or save and refresh in the browser).
+  - **Mac App Store**: Store builds check the App Store directly and take you straight there to update.
+  - **Settings & channel**: Settings → About lets you check anytime or choose whether to receive candidate builds.
+
+## [1.2.2] - 2026-12-09
+
+### Changed
+
+- **Sync**
+  - **Faster catch-up**: Large syncs no longer freeze the window, and remote text edits no longer jolt the current page.
+  - **Less disk churn**: Synced outlines open faster, use less memory, and save batches in fewer steps.
+  - **Pipeline fetching**: Catching up after time offline loads the next batch while the current one finishes applying.
+- **Editor & Outline**
+  - **Smooth local edits**: Creating, moving, deleting, and folding bullets on pages with mirrors stays fast without re-laying out the page.
+  - **Outside edits**: Changes from an AI assistant, import, another window, or another device update only affected rows and keep your view steady.
+  - **Wide pages**: Bulk-deleting, indenting, or moving hundreds of bullets in long lists is dramatically faster.
+- **Performance**
+  - **Large pages**: Opening or zooming into a page with thousands of bullets no longer causes prolonged redraws.
+  - **Faster startup**: The desktop window opens faster when loading large outlines.
+  - **Numbered lists**: Long numbered lists scroll smoothly on both desktop and iOS.
+  - **Browser saving**: Typing in the browser saves once you pause instead of on every keystroke.
+- **Search & Links**
+  - **Live results**: Active search results update in place on outside edits and fold toggles without losing your scroll position.
+  - **Quick Jump**: `⌘K` and `[[` suggestions stay fast after thousands of edits and search smoothly while you type.
+  - **Lighter mentions**: `#`, `@`, and `[[` completions open faster and use less memory.
+  - **Paged backlinks**: "Linked from" and "Mirrored in" show the first 50 entries with a button to load more.
+
+### Fixed
+
+- **Search**
+  - **Date filters**: `date:`, `before:`, and `after:` are much faster on large outlines.
+  - **Editing item**: The bullet you are editing appears in search results only if it matches (and stays visible while you edit from results).
+- **UI**
+  - **Windows Quick Capture**: Removed the square dark outline around the rounded Quick Capture panel on Windows 11.
+  - **Agent scrolling**: Following an AI assistant's edits on a long page now scrolls all the way to newly written bullets.
+
 ## [1.2.1] - 2026-12-08
 
 ### Changed
 
-- **Large-outline startup, memory density, import, purge, and SQLite write throughput**: opening large outlines now packs node records into a dense contiguous store with a compact 5-byte-per-bucket index and sparse live-children overrides (cutting 250k-node resident memory by ~100 MB) and builds topology and reverse indexes in a single zero-clone pass without allocating empty leaf child lists; wide-parent imports and permanent Trash purges update sibling lists in batch instead of `O(K²)` relisting, and SQLite saves sort clustered `WITHOUT ROWID` writes by `NodeId` into multi-row column-preserving upserts.
-- **SIMD search, monotonic search refinement, and branch-and-bound Quick Jump / `[[` completion**: substring matching now uses `memchr` SIMD scanning, `Ctrl+F` filtering caches parent slices per batch and refines prior search results directly when typing monotonically stricter queries, and `⌘K` / `[[` completion uses a bucket-sorted flat corpus with bitflag label prefiltering that stays warm across local structural edits (`Enter`, delete, move, and indent).
-- **Incremental structural outline splices, lazy block-drag payloads, and cross-view typing budgets**: local bullet creation, deletion, reordering, undo/redo, and branch expand/collapse on large unfiltered pages now splice visible rows and chunked `scrollmap` height sums in place without re-flattening the full outline; `⌘A` full-outline selection resolves drag targets lazily instead of scanning rows during paint, off-screen jumps use tree-order binary lookup without eagerly building a full display map, external text edits update `NodePage` in `O(1)`, active typing frames yield background height refinement, and `{{query …}}` defers match-set hashing.
+- **Performance**
+  - **Lighter outlines**: Large 250k-bullet outlines open faster and use ~100 MB less memory.
+  - **Faster search**: Searching, `⌘K` Quick Jump, and `[[` suggestions respond faster while typing and stay fast after local edits.
+  - **Instant splices**: Adding, deleting, reordering, folding, and undoing bullets on large pages updates only affected rows.
+  - **Bulk operations**: Wide imports and permanent Trash cleanup run noticeably faster.
 
 ### Fixed
 
-- **Outline scrolling below tall multi-line formulas**: creating or moving across visible bullets beneath two consecutive tall rows (such as multi-line `aligned` display formulas) no longer jumps the viewport upward and pins the active bullet to the bottom edge of the window.
-- **Caret movement across internal link capsules on math lines**: stepping the caret right or left past an internal `[[…]]` link capsule on a row containing a folded `$…$` or `$$…$$` formula now lands cleanly right after the capsule instead of visually skipping the first character following the link.
-- **Drag-and-drop hit-testing, multi-bullet drag, and cancellation on large outlines**: dragging bullets now uses a single page-level viewport hit-tester (staying smooth on 250k+ expanded rows without freezing in narrow-column side margins, disabling drag in filtered search views, and auto-scrolling near the top and bottom viewport edges), moves all selected subtrees together when dragging a block selection, and cancels cleanly on `Esc`, right-click, or window focus loss.
-- **Keyboard selection to note boundaries**: pressing `Shift+↑` on the first line of a note or `Shift+↓` on the last line of a note now extends the selection cleanly to the start or end of the note while keeping note editing isolated from multi-bullet block selection.
-- **Dropping or indenting bullets around mirrors**: moving or indenting a bullet under a mirror now places it into the mirror's source (unfolding both the mirror and its source instead of hiding the bullet), blocks direct or chained mirror-source cycles, and keeps outdented drops below virtual mirror children on the current page instead of jumping to the source's branch.
-- **Row-index lookup stability across edits on huge outlines**: single-bullet inserts, deletes, and animations on 250k+ expanded outlines now update a chunked block-offset display index incrementally instead of discarding the index and falling back to full-outline linear scans.
+- **Editor**
+  - **Math scrolling**: Moving or adding bullets below tall multi-line formulas no longer jumps the scroll position.
+  - **Link cursor**: Stepping left or right past a `[[…]]` link next to a formula lands cleanly beside the link.
+  - **Note selection**: Pressing `Shift+↑` / `Shift+↓` at the edges of a note stays inside the note.
+- **Outline**
+  - **Drag & drop**: Dragging single or multi-selected bullets stays smooth on huge outlines, auto-scrolls at edges, and cancels cleanly on `Esc` or right-click.
+  - **Mirror drops**: Dropping or indenting under a mirror adds to its source and blocks invalid loops cleanly.
+  - **Large outlines**: Single-row edits and animations stay smooth on 250k+ expanded rows.
 
 ## [1.2.0] - 2026-12-08
 
 ### Added
 
-- **Command palette with ⌘⇧K** (Ctrl+Shift+K on Windows and Linux, or typing `>` in `⌘K` Go to):
-  - Searches and runs any built-in or custom command in a compact card with aligned keycap badges, inline group labels, and live toggle states.
-  - `/` slash commands also display their active keyboard shortcuts.
-- **Global Quick Capture floating panel**: press `⌘⇧Space` on macOS or `Ctrl+Shift+Space` on Windows and Linux (or run `flowie --capture`, use the system tray menu, or choose **File → Quick Capture…**) to summon a frameless Spotlight-style capture card over your active display without disturbing the main window, with custom global shortcut recording in **Settings → Shortcuts**:
-  - Powered by an embedded `NodePage` outliner editor with multi-bullet splitting (`Enter`), soft line breaks (`Shift+Enter`), hierarchy indentation (`Tab` / `Shift+Tab`), inline Markdown and LaTeX live math preview, `/` slash commands and templates, `[[` internal page links, `#tag` and `@mention` autocomplete, isolated local undo history (`⌘Z` / `Ctrl+Z`), and native vertical scrolling with a bottom-pinned action bar.
-  - Switch destinations across **Today's Journal**, **Home**, and **Starred** pages (`⌘L` / `Ctrl+L`), **Save** (`⌘Enter` / `Ctrl+Enter`) as one atomic undo step into the target page, **Save & Open** (`⌘⇧Enter` / `Ctrl+Shift+Enter`), clear the draft (`⌘Backspace` / `Ctrl+Backspace`), or press `Esc` / click away to close with automatic draft preservation.
-  - Supports native Linux global hotkeys across X11 (`x11rb`) and Wayland desktops implementing the XDG `GlobalShortcuts` portal (KDE Plasma, GNOME 48+, Hyprland), guiding users to bind `flowie --capture` on sessions where the portal is unavailable.
-- **Outline sidebar with ⌘\\** (Ctrl+\\ on Windows and Linux): toggles a resizable virtualized sidebar with a **Starred** section and an **Outline** tree ordered from Home (pages with children and starred pages), keeping its own local expand/collapse state without changing outline folding.
-- **Templates in `/` menu, custom names, `/` abbreviations, and template manager**: mark any single-line or multi-line bullet or subtree as a template from its context menu or the Outline menu, give it a custom display name and `/` trigger abbreviation (for example `/align`, synced across desktop and iOS `/` completions), and insert a fresh copy via `/` with automatic `{{date}}` (or `{{today}}`), `{{time}}`, `{{datetime}}`, `{{tomorrow}}`, and `{{weekday}}` expansion across bullets and notes. Filter templates with `is:template` / `-is:template` in search and `{{query …}}`, and open **Outline → Manage Templates…** (or `/templates`, or click a row's `Template` badge) to jump to template bullets, rename them, or remove template status without deleting the bullet.
-- **Embedded queries with `{{query …}}` and in-place pagination**: write a bullet whose text is `{{query …}}` (or insert via `/query`) to render live search results inline with direct to-do checkboxes and one-click navigation; queries with more than 20 matches display the exact count and paginate inline (`‹ Prev` / `Next ›`) alongside **Show all matches →**.
-- **Inline capsule interactions, alias editing, and automatic link label sync**:
-  - Single-clicking an internal link capsule while editing selects the full atom cleanly (`⌘C` copies the live link, `⌘⇧C` copies the plain display name, `Backspace`/`Delete` selects on the first press and removes on the second, and `⌘`-click / `Ctrl`-click opens the target).
-  - Double-clicking, pressing `Enter`/`F2`/`⌘⌥K` on a selected link, or right-clicking any capsule (in display or edit mode) opens an anchored **display-name editor** (with one-click reset to target title, open, and unlink actions) or a **capsule context menu** across links, `#tags`, `@mentions`, dates, and inline code.
-  - Hovering an internal link capsule shows its preview card in both display and edit modes, and renaming a bullet automatically updates default `[[…]]` link labels pointing to it (across direct edits and MCP updates) while preserving custom display aliases.
-- **Chinese `【【` / `【【】` reference trigger**: typing `【【` (or `【【】`, `[【`, `【[`) in Chinese input methods automatically normalizes to `[[` and consumes auto-paired closing brackets when confirming a link.
-- **Typewriter mode with ⌘⌥T** (Alt+Shift+T on Windows and Linux): keeps the line you are typing near the vertical center of the window while still letting you scroll freely with the trackpad or mouse wheel.
-- **Reading mode with ⌘⌥R** (Alt+Shift+R on Windows and Linux): locks text editing, drag reordering, and structural shortcuts so you can read, fold, check off to-dos, follow links, and search without accidental changes.
-- **Copy as plain text with ⌘⇧C** (Ctrl+Shift+C on Windows and Linux): copies the selected text, the bullet being edited, or selected subtrees without Markdown formatting or list prefixes, while keeping notes and nested indentation.
-- **Display math alignment and `ParseError` diagnostic badge**: Settings → Editor lets you align `$$…$$` display formulas to the center (default) or left; formulas repaired by fault-tolerant rendering (such as a missing closing brace or missing argument, even when rendered in place without red tokens) display a warning icon next to the formula in outline rows, live edit previews, and footer backlinks that opens a diagnostic card on hover or click.
-- **Built-in light, dark, and eye-care themes**: adds curated built-in themes across light (**Flowie Light**, **Celadon Eye-Care**, **Nordic Daylight**, **Gruvbox Light**, **Rosé Pine Dawn**, **High Contrast Light**) and dark (**Flowie Dark**, **Candlelight Eye-Care**, **Everforest Dark**, **Catppuccin Mocha**, **Tokyo Night**, **High Contrast Dark**) appearances, selectable via live preview cards in **Settings → Appearance**.
-- **Inline child expansion in search and backlinks**: search hits, context ancestors, and backlinks with children show a disclosure chevron so you can inspect nested sub-bullets in place without leaving the page or changing saved fold states.
-- **Desktop CLI `--help`, `--version`, and strict argument validation**: running `flowie` from the command line now supports `--help` and `--version` and reports unknown flags or malformed arguments cleanly.
-- **iOS app**:
-  - **JSON-driven light, dark, and eye-care themes**: twelve built-in light, dark, and eye-care themes loaded from a bundled JSON catalog matching Desktop 1:1, with live light and dark theme swatch cards in Settings.
-  - **Calendar picker and warm paper palette**: Monday-first month calendar showing rings for journal pages and dots for dated bullets, paired with warm-paper light and deep-ink dark theme tokens.
-  - **Rich blocks, duplication, and text colors**: headings, interactive to-dos, numbered items, quotes, code cards, paragraphs, subtree duplication, soft line breaks, and seven semantic text colors.
-  - **Inline completions, synced template abbreviations, and mirrors**: type `/` (or `、`), `[[`, `#`, or `@` for block commands, templates (displaying custom names and `/` abbreviations synced from desktop), page links, tags, and mentions, and create live mirrors of any bullet.
-  - **Images, SVG, and multi-select**: attach photos and files with inline thumbnails and vector SVG rendering, and batch-complete, indent, outdent, move, duplicate, or delete selected bullets in one undo step.
-  - **Import/export, `.flowie` packages, and tolerant RaTeX math**: Markdown, plain text, OPML, `.flowie` packages with three-way conflict resolution, and inline `$…$` / `$$…$$` formula rendering with fault-tolerant in-place highlighting for malformed LaTeX.
-  - **First-launch onboarding tutorial**: new installs seed a concise bilingual hands-on guide covering mobile gestures, the `Aa` format grid, links, live mirrors, templates, LaTeX math, quick capture, and iCloud sync (automatically discarded if a first sync pulls an existing outline, and re-openable anytime from **Settings → Flowie Tutorial**).
+- **UI & Navigation**
+  - **Command palette**: Press `⌘⇧K` (or `Ctrl+Shift+K`, or type `>` in `⌘K`) to search and run any command with keycap hints and live toggle states.
+  - **Outline sidebar**: Toggle a resizable **Starred** and **Outline** tree with `⌘\` (`Ctrl+\`) without disturbing outline fold states.
+  - **Child expansion**: Expand nested sub-bullets inline inside search hits and backlinks.
+  - **Built-in themes**: 12 curated light, dark, and eye-care themes with live preview cards in Settings → Appearance.
+- **Quick Capture**
+  - **Global panel**: Press `⌘⇧Space` (or `Ctrl+Shift+Space`, tray menu, or `flowie --capture`) from anywhere to capture multi-bullet notes, formatting, math, `/` commands, and `[[` links without leaving what you're doing.
+  - **Destinations**: Switch between Today's Journal, Home, and Starred, save in one step, or auto-keep drafts on dismiss.
+- **Editor & Math**
+  - **Templates**: Mark any bullet or subtree as a template with a custom name and `/` trigger, auto-expanding `{{date}}`, `{{time}}`, and `{{weekday}}`, and manage all templates from the Outline menu.
+  - **Inline queries**: Write `{{query …}}` (or `/query`) to embed live, paginated search lists with interactive checkboxes.
+  - **Capsules & aliases**: Click, right-click, hover-preview, or rename `[[…]]` links, `#tags`, `@mentions`, and dates inline; renaming a bullet keeps default links in sync.
+  - **CJK trigger**: Typing `【【` in Chinese input methods opens `[[` link completion automatically.
+  - **Focus modes**: Typewriter mode (`⌘⌥T`) centers the active line; Reading mode (`⌘⌥R`) prevents accidental edits.
+  - **Copy plain text**: Press `⌘⇧C` (`Ctrl+Shift+C`) to copy bullets or subtrees without Markdown markers.
+  - **Math alignment & warnings**: Left- or center-align display equations in Settings → Editor, with hover diagnostics on malformed formulas.
+- **iOS**
+  - **Themes & colors**: All 12 light, dark, and eye-care themes synced 1:1 with desktop, plus a Monday-first calendar and warm-paper palette.
+  - **Rich editing**: Headings, to-dos, numbered lists, quotes, code cards, soft line breaks, seven text colors, live mirrors, images, SVG, and multi-select actions.
+  - **Inline completions**: Full `/`, `[[`, `#`, and `@` completions (with desktop template names) and fault-tolerant formula rendering.
+  - **Import & onboarding**: Supports Markdown, plain text, OPML, and `.flowie` packages, plus a concise first-launch interactive tutorial.
+- **Desktop**
+  - **CLI options**: Supports `--help` and `--version` with clear error reporting on invalid flags.
 
 ### Changed
 
-- **Keyboard shortcuts and Format menu**: streamlines default bindings into symmetric cross-platform pairs (`⌘` is `Ctrl` on Windows and Linux):
-  - **Jump & Commands**: **Go to…** moves from `⌘P` to `⌘K`, paired with `⌘⇧K` **Command Palette** (`[[` inserts bullet links inline).
-  - **Inline formatting**: **Inline Code** (`⌘E`) pairs with **Math** (`⌘⇧E`, formerly `⌃⌘M` / `Ctrl+M`), and **Link** moves from `⌘K` to `⌘⌥K` (`Alt+K` on Windows and Linux).
-  - **Navigation & focus**: **Today's Journal** moves from `⌘⇧D` to `⌘⇧T` alongside `⌘⇧H` **Go Home**; **Reading / Typewriter Mode** use `⌘⌥R` / `⌘⌥T` (`Alt+Shift+R` / `Alt+Shift+T` on Windows and Linux).
-  - **Folding & copying**: **Show 1–3 Levels / Expand All** moves from `⌃1–4` / `⌃0` to `⌘⌥1–3` / `⌘⌥0` (`Alt+1–3` / `Alt+0` on Windows and Linux), and **Copy** (`⌘C`) pairs with **Copy as Plain Text** (`⌘⇧C`).
-  - **Modifier order, defaults, and submenus**: shortcut badges always place `⌘` / `Ctrl` first (`⌘ ⌥ ⇧ ⌃`); low-frequency actions (colors, block types, highlight, mirror, link to bullet, show/hide completed, content width, star, calendar, import/export, insert image, Trash) stay unbound by default and remain customizable in **Settings → Shortcuts**; **Text Color** and **Block Type** move into submenus under **Format**; page-scoped navigation shortcuts also work across Settings, Trash, and What's New (with `Esc` handling active shortcut recording and modals first).
-- **Unified panel icons, color swatches, and action registry**:
-  - Shares one Lucide action-icon set across `/`, bullet and text context menus, Settings, and Go to / Command Palette, with live theme palette dots for text color commands.
-  - Settings → Shortcuts search also matches command aliases, and custom `settings.json` bindings display consistent labels, icons, and keycaps everywhere.
-- **Inline pills, concept-stem link labels, and tolerant live math**:
-  - `#tags`, `@mentions`, and ISO dates (`YYYY-MM-DD`) render as rounded pills without shifting character widths when editing, and past dates on open to-dos highlight as overdue.
-  - `[[` link insertion extracts concise concept stems before `：` / `: ` / ` — ` or breaks at punctuation boundaries instead of cutting mid-word at 48 characters, while non-editing view visually caps long link pills at 28 characters with `…` (full text remains editable and visible on hover).
-  - Formulas (`$…$` and `$$…$$`) stay typeset while editing the rest of a bullet and expand to raw LaTeX with a live rendered preview strip below the line when the cursor or selection touches them; malformed or half-typed LaTeX renders in place across desktop, browser, and iOS with only the broken fragment in red instead of collapsing to raw source or an all-red error.
-- **Backlinks, breadcrumbs, and leaf-link navigation**:
-  - Clicking a backlink's text or an internal link to a nested leaf bullet opens its parent page and highlights the bullet in context instead of zooming into an empty page (clicking a backlink's dot still zooms in).
-  - Backlinks group by parent path, render rich formatting wrapped across multiple lines with a 4-line default clamp, a **Show more** / **Show less** toggle for long items, and hover preview cards (hiding notes unless the link itself is in the note); references popovers wrap across 3 lines; breadcrumbs use available horizontal width before truncating.
-- **Large-outline and browser performance**:
-  - **Quick jump, search, and inline completion**: faster tree traversal and case-insensitive matching across hundreds of thousands of items, incremental `#`, `@`, and async `QuickFind` `[[` completion, and direct tree indexing for `{{query …}}` bullets so typing and structural edits on 250k-node outlines avoid full-outline scans.
-  - **Incremental undo/redo, bulk fold, and search edits**: `⌘Z` / `⌘⇧Z` updates tree topology incrementally and skips full-page rebuilds when completion state is unchanged, folds and unfolds without cloning node records, and updates active search results incrementally on insert, indent, or delete.
-  - **Browser app**: loads web fonts as cached static assets instead of embedding them in the WebAssembly binary and optimizes module size while keeping full offline PWA support.
-- **iOS navigation, editing bar, and iPad layout**:
-  - **Floating shell and quick capture**: constant-position floating top bar, thumb-reachable bottom pill (**Today**, **Up**, **Jump**), a **+** capture button that records to Today without leaving your page, and a bottom-input jump & command sheet.
-  - **Editing bar and command grid**: hides floating navigation chrome while typing, centers the active bullet above the keyboard, and replaces scrolling toolbars with a fixed seven-key pill and a `4×3` command and format grid.
-  - **Width-driven layout and gestures**: switches between compact single-pane, centered `680pt` column, and landscape two-pane layouts by window width, keeps left-pane context steady when opening into the right pane, and folds or unfolds a level on iPhone with a two-finger pinch.
-  - **Hardware keyboard**: aligns shortcuts with the desktop (`⌘K` / `⌘⇧K` jump and commands, `⌘N` quick capture, `⌘⇧T` / `⌘⇧H` Today and Home, `⌘]` / `⌘[` zoom in and out, `⌘⌥←` / `⌘⌥→` back and forward, `⌘⌃←` / `⌘⌃→` pane focus, `⌘\` sidebar, `⌘⌥1–3` / `⌘⌥0` fold levels, `⌘↑` / `⌘↓` and `⌘⇧↑` / `⌘⇧↓` fold and move, and `⌘E` / `⌘⇧E` / `⌘⌥K` inline code, math, and link).
-- **Simplified interactive tutorial and `flowie.org`**: rewrites the built-in tutorial into **Quick start**, **Interactive labs** (with live `{{query …}}` and `/` template playgrounds), **Example setups**, and **Reference & full documentation**, while bringing bilingual guides, engineering blog posts, downloads, RSS changelog, and the browser preview (`/app/`) together at <https://flowie.org>.
+- **Shortcuts & Menus**
+  - **Symmetric pairs**: Standardized shortcuts across Jump/Commands (`⌘K` / `⌘⇧K`), Code/Math (`⌘E` / `⌘⇧E`), Today/Home (`⌘⇧T` / `⌘⇧H`), Reading/Typewriter (`⌘⌥R` / `⌘⌥T`), Folding (`⌘⌥1–3` / `⌘⌥0`), and Copy/Plain Copy (`⌘C` / `⌘⇧C`).
+  - **Cleaner menus**: Grouped Text Color and Block Type into Format submenus, aligned keycap modifier order, and shared one unified icon set across menus and `/` commands.
+- **Editor & Outline**
+  - **Pills & math**: `#tags`, `@mentions`, and dates keep steady character widths while editing; formulas stay typeset until your cursor enters them and show errors only on broken parts.
+  - **Link labels**: `[[` links pick concise concept names instead of cutting mid-word and compact long pills cleanly when not editing.
+  - **Backlinks & breadcrumbs**: Clicking a backlink opens its parent page with the item highlighted; backlinks wrap across lines with Show more/less and hover previews.
+- **Performance**
+  - **Large outlines**: Faster `⌘K` jump, `#`/`@`/`[[` completion, incremental undo, bulk fold, and inline queries on 250k-bullet workspaces.
+  - **Browser**: Smaller initial download with cached fonts and offline support.
+- **iOS**
+  - **Navigation**: Floating top bar, thumb pill (**Today**, **Up**, **Jump**), quick `+` capture, compact keyboard bar, `4×3` format grid, pinch-to-fold, and desktop-aligned hardware keyboard shortcuts.
+  - **Adaptive iPad**: Switches smoothly between single-pane, centered column, and two-pane layouts.
+- **Tutorial & Website**
+  - **Hands-on tutorial**: Reorganized into Quick start, Interactive labs, Example setups, and Reference.
+  - **flowie.org**: Unified bilingual guides, blog, downloads, changelog, and browser preview at <https://flowie.org>.
 
 ### Fixed
 
-- **Multi-line paste and Markdown round-trips**: pasting multi-line text into quotes, paragraphs, notes, or `$…$` / `$$…$$` formulas (or pasting a left-aligned fenced multi-line `$$…$$` equation) stays in one block without downgrading quote or paragraph types, and Markdown export/import preserves fenced multi-line display math, blockquotes, and `Shift-Enter` line breaks without letting unclosed or mid-line `$$` literals swallow sibling or child bullets.
-- **Command palette, Go to, and search keyboard isolation**: pressing `Enter` in the command palette, Go to (`⌘K`), page search, or package export no longer bubbles `Enter` to split the underlying bullet, and pressing `Esc` in Settings search clears the filter first before closing Settings on a second press.
-- **Large-outline block selection and search stability**: selecting bullets (such as pressing `Esc`, `⌘A`, Shift-arrow, or recoloring) or filtering search results on pages with more than 4,096 visible rows no longer crashes with a re-entrant list borrow, and block selections reconcile cleanly when rows are filtered or hidden.
-- **Inline math, multi-line math errors, and currency**: unfocusing an incomplete or invalid multi-line `$$…$$` formula renders the error source across lines without crashing, and currency amounts like `$5` no longer swallow surrounding prose when followed by a `$…$` formula on the same line (including in unspaced Chinese text).
-- **Mirrors, block kinds, numbered lists, and multi-select boundaries**: mirrors resolve and update their block kind via the source bullet instead of keeping stale local kinds, numbered list ordinals and image preview captions stay accurate, multi-root resolution deduplicates mirrors cleanly, and multi-bullet indent/outdent/move validates the whole selection before mutating the tree.
-- **Inline formatting, Code-block guards, and word/grapheme editing**: blocks inline styling and `[[` links inside `Code` blocks, seals undo steps around formatting/color/cut actions, fixes nested `***` and `$`/`$$` delimiter toggling, makes column/word navigation and deletion grapheme- and span-safe across `{color}…{/}` tokens and title/note movement, and preserves unknown `{{…}}` tokens when inserting directives.
-- **Search visibility, note focus, and date validation**: zooming clears active search, outdenting or editing in search keeps active rows visible, note focus survives undo/focus changes, completed subtrees stay consistently hidden across outline/search/`{{query …}}` (while honoring `is:done`), and date queries and calendar dots validate Gregorian dates and scan bullet notes.
-- **Templates, Quick Capture, i18n, and headless/IPC debug API**: template manager strips leading `/` and warns on duplicate abbreviations; Quick Capture binds its chords ahead of `edit.delete_word` and defers keyboard submission to prevent re-entrancy panics; language switching refreshes active `TextField` placeholders and omits unbound `()` shortcut hints; headless screenshot/IPC fixes theme resolution, geometry validation, wheel-scroll settling, and trash restore by ID/prefix.
-- **Browser emulated HiDPI scaling**: preserves full CSS logical viewport dimensions and Retina canvas backing resolution when `devicePixelRatio` is overridden in browser DevTools Device Mode or automated HiDPI viewports, preventing 2x layout magnification and pointer hit-test offset.
-- **iOS safe areas, outline geometry, keyboard bar, sheets, and SVG**: extends full-bleed backgrounds across safe areas without clipping, shifts active lines clear of inline completion popups, smooths floating top-bar scroll attenuation, pins the Format tile's `Aa` symbol on Chinese locales, raises Rosé Pine Dawn muted/accent tokens to WCAG AA (`>= 4.5:1`) across Desktop and iOS, pixel-snaps baselines with Songti SC journal serif fallback, stabilizes the keyboard accessory bar and 375pt format labels, adds recursive `<tspan>` layout and adaptive dark-mode surfaces in the SVG renderer, unifies `FlowieTheme` `36pt` sheets, fixes calendar `LazyVGrid` IDs and 6-week scrolling, and refines Jump detents and `UndoToast` styling.
-- **Desktop settings, overlays, controls, and outline layout**: keeps Settings width independent of outline content width with real bottom scroll padding, moves `← Back` to the leading side across secondary pages, fixes shortcut recording pills and duplicate context-menu IDs, adds a clear-color swatch in Format menu, adapts `on_accent` and dark-mode toggle/checkbox contrast, borders high-contrast cards, enforces concentric inner radii and ellipsis truncation, aligns top bar/title/bullets/backlinks/gutters/sidebar resize layering, keeps multi-word and CJK inline pills continuous on `$…$` lines, and frames responsive images cleanly.
-- **Zooming out and large-outline scrolling**: jumping back across multiple levels preserves earlier parent scroll positions, zooming out to an unvisited parent positions the returned bullet near the upper third without title-snap drift, scrolling upward pre-measures nearby rows so crossing wrapped paragraphs never jumps, and background height refinement no longer wakes or shifts the scrollbar.
+- **Editor**
+  - **Multi-line paste**: Pasting multi-line text into quotes, notes, or equations keeps it inside a single bullet without breaking block types.
+  - **Formulas & currency**: Incomplete equations no longer crash on blur, and `$5` prices beside formulas no longer swallow surrounding text.
+  - **Inline editing**: Guarded code blocks against formatting/links, refined `***` and `$` toggles, and kept word movement safe across colored text and notes.
+- **Outline & Search**
+  - **Keyboard isolation**: Pressing `Enter` in palettes, `⌘K`, search, or export no longer splits bullets underneath; first `Esc` clears Settings search.
+  - **Large selections**: Block selection (`⌘A`, `Shift+Arrow`) and search filtering stay stable on very large pages.
+  - **Mirrors & completions**: Mirrors follow their source block type, completed branches stay consistently hidden unless queried, and date filters validate calendar dates cleanly.
+  - **Zoom & scroll**: Returning up multiple levels restores earlier scroll positions cleanly without jumping.
+- **UI & Platforms**
+  - **Desktop UI**: Fixed Settings width, `← Back` placement, theme card truncation, high-contrast borders, dark-mode control contrast, and alignment across bars and gutters.
+  - **Browser scaling**: Fixed 2x magnification and pointer offsets in high-DPI browser views.
+  - **iOS UI**: Fixed safe-area clipping, keyboard bar alignment, 6-week calendar scrolling, Jump sheet headers, SVG labels, and theme contrast.
 
 ## [1.2.0-rc.1] - 2026-12-07
 
 ### Added
 
-- **Command palette with ⌘⇧K** (Ctrl+Shift+K on Windows and Linux, or typing `>` in `⌘K` Go to):
-  - Searches and runs any built-in or custom command in a compact card with aligned keycap badges, inline group labels, and live toggle states.
-  - `/` slash commands also display their active keyboard shortcuts.
-- **Outline sidebar with ⌘\\** (Ctrl+\\ on Windows and Linux): toggles a resizable sidebar with a **Starred** section and an **Outline** tree ordered from Home (pages with children and starred pages), keeping its own local expand/collapse state without changing outline folding.
-- **Templates in `/` menu**: mark any bullet or subtree as a template from its context menu or the Outline menu, then insert a fresh copy via `/` with automatic `{{date}}` (or `{{today}}`), `{{time}}`, `{{datetime}}`, `{{tomorrow}}`, and `{{weekday}}` expansion across bullets and notes.
-- **Embedded queries with `{{query …}}`**: write a bullet whose text is `{{query …}}` (or insert via `/query`) to render live search results inline with direct to-do checkboxes and one-click navigation.
-- **Typewriter mode with ⌘⌥T** (Alt+Shift+T on Windows and Linux): keeps the line you are typing near the vertical center of the window while still letting you scroll freely with the trackpad or mouse wheel.
-- **Reading mode with ⌘⌥R** (Alt+Shift+R on Windows and Linux): locks text editing, drag reordering, and structural shortcuts so you can read, fold, check off to-dos, follow links, and search without accidental changes.
-- **Copy as plain text with ⌘⇧C** (Ctrl+Shift+C on Windows and Linux): copies the selected text, the bullet being edited, or selected subtrees without Markdown formatting or list prefixes, while keeping notes and nested indentation.
-- **Display math alignment**: Settings → Editor lets you align `$$…$$` display formulas to the center (default) or left.
-- **Built-in light, dark, and eye-care themes**: adds curated built-in themes across light (**Flowie Light**, **Celadon Eye-Care**, **Nordic Daylight**, **Gruvbox Light**, **Rosé Pine Dawn**, **High Contrast Light**) and dark (**Flowie Dark**, **Candlelight Eye-Care**, **Everforest Dark**, **Catppuccin Mocha**, **Tokyo Night**, **High Contrast Dark**) appearances, selectable via live preview cards in **Settings → Appearance**.
-- **Inline child expansion in search and backlinks**: search hits, context ancestors, and backlinks with children show a disclosure chevron so you can inspect nested sub-bullets in place without leaving the page or changing saved fold states.
-- **iOS app**:
-  - **JSON-driven light, dark, and eye-care themes**: twelve built-in light, dark, and eye-care themes loaded from a bundled JSON catalog matching Desktop 1:1, with live light and dark theme swatch cards in Settings.
-  - **Calendar picker and warm paper palette**: Monday-first month calendar showing rings for journal pages and dots for dated bullets, paired with warm-paper light and deep-ink dark theme tokens.
-  - **Rich blocks, duplication, and text colors**: headings, interactive to-dos, numbered items, quotes, code cards, paragraphs, subtree duplication, soft line breaks, and seven semantic text colors.
-  - **Inline completions and mirrors**: type `/` (or `、`), `[[`, `#`, or `@` for block commands, templates, page links, tags, and mentions, and create live mirrors of any bullet.
-  - **Images, SVG, and multi-select**: attach photos and files with inline thumbnails and vector SVG rendering, and batch-complete, indent, outdent, move, duplicate, or delete selected bullets in one undo step.
-  - **Import/export, `.flowie` packages, and RaTeX math**: Markdown, plain text, OPML, `.flowie` packages with three-way conflict resolution, and inline `$…$` / `$$…$$` formula rendering.
+- **UI & Navigation**
+  - **Command palette**: Search and run any command via `⌘⇧K` (or `>` in `⌘K`), with shortcuts shown in `/`.
+  - **Outline sidebar**: Toggle a resizable **Starred** and **Outline** tree with `⌘\`.
+  - **Child expansion**: Expand child bullets directly inside search results and backlinks.
+  - **Built-in themes**: 12 curated light, dark, and eye-care themes in Settings → Appearance.
+- **Editor**
+  - **Templates**: Mark bullets or subtrees as templates with automatic date and time expansion via `/`.
+  - **Embedded queries**: Render live search lists inline with `{{query …}}`.
+  - **Focus modes**: Typewriter mode (`⌘⌥T`) and read-only Reading mode (`⌘⌥R`).
+  - **Plain copy**: Copy text without Markdown markers via `⌘⇧C`.
+  - **Math alignment**: Left- or center-align display equations in Settings → Editor.
+- **iOS**
+  - **First preview**: 12 synced themes, calendar picker, rich block types, inline completions, live mirrors, images/SVG, multi-select, import/export, and inline math.
 
 ### Changed
 
-- **Keyboard shortcuts and Format menu**: streamlines default bindings into symmetric cross-platform pairs (`⌘` is `Ctrl` on Windows and Linux):
-  - **Jump & Commands**: **Go to…** moves from `⌘P` to `⌘K`, paired with `⌘⇧K` **Command Palette** (`[[` inserts bullet links inline).
-  - **Inline formatting**: **Inline Code** (`⌘E`) pairs with **Math** (`⌘⇧E`, formerly `⌃⌘M` / `Ctrl+M`), and **Link** moves from `⌘K` to `⌘⌥K` (`Alt+K` on Windows and Linux).
-  - **Navigation & focus**: **Today's Journal** moves from `⌘⇧D` to `⌘⇧T` alongside `⌘⇧H` **Go Home**; **Reading / Typewriter Mode** use `⌘⌥R` / `⌘⌥T` (`Alt+Shift+R` / `Alt+Shift+T` on Windows and Linux).
-  - **Folding & copying**: **Show 1–3 Levels / Expand All** moves from `⌃1–4` / `⌃0` to `⌘⌥1–3` / `⌘⌥0` (`Alt+1–3` / `Alt+0` on Windows and Linux), and **Copy** (`⌘C`) pairs with **Copy as Plain Text** (`⌘⇧C`).
-  - **Modifier order, defaults, and submenus**: shortcut badges always place `⌘` / `Ctrl` first (`⌘ ⌥ ⇧ ⌃`); low-frequency actions (colors, block types, highlight, mirror, link to bullet, show/hide completed, content width, star, calendar, import/export, insert image, Trash) stay unbound by default and remain customizable in **Settings → Shortcuts**; **Text Color** and **Block Type** move into submenus under **Format**.
-- **Unified panel icons, color swatches, and action registry**:
-  - Shares one Lucide action-icon set across `/`, bullet and text context menus, Settings, and Go to / Command Palette, with live theme palette dots for text color commands.
-  - Settings → Shortcuts search also matches command aliases, and custom `settings.json` bindings display consistent labels, icons, and keycaps everywhere.
-- **Inline pills and cursor-aware math folding**:
-  - `#tags`, `@mentions`, and ISO dates (`YYYY-MM-DD`) render as rounded pills without shifting character widths when editing, and past dates on open to-dos highlight as overdue.
-  - Formulas (`$…$` and `$$…$$`) stay typeset while editing the rest of a bullet and expand to raw LaTeX only when the cursor or selection touches them, replacing the separate preview bar below the bullet.
-- **Backlinks and leaf-link navigation**:
-  - Clicking a backlink's text or an internal link to a nested leaf bullet opens its parent page and highlights the bullet in context instead of zooming into an empty page (clicking a backlink's dot still zooms in).
-  - Backlinks group by parent path and show a single-line snippet centered around the link, hiding notes unless the link itself is in the note.
-- **Large-outline and browser performance**:
-  - **Quick jump and search**: faster tree traversal and case-insensitive matching across hundreds of thousands of items.
-  - **Bulk fold and search edits**: folds and unfolds without cloning node records, and updates active search results incrementally on insert, indent, or delete.
-  - **Inline completion**: incrementally caches `#`, `@`, and `[[` indices so menus open without rescanning large outlines on every keystroke.
-  - **Browser app**: loads web fonts as cached static assets instead of embedding them in the WebAssembly binary and optimizes module size while keeping full offline PWA support.
-- **iOS navigation, editing bar, and iPad layout**:
-  - **Floating shell and quick capture**: constant-position floating top bar, thumb-reachable bottom pill (**Today**, **Up**, **Jump**), a **+** capture button that records to Today without leaving your page, and a bottom-input jump & command sheet.
-  - **Editing bar and command grid**: hides floating navigation chrome while typing, centers the active bullet above the keyboard, and replaces scrolling toolbars with a fixed seven-key pill and a `4×3` command and format grid.
-  - **Width-driven layout and gestures**: switches between compact single-pane, centered `680pt` column, and landscape two-pane layouts by window width, keeps left-pane context steady when opening into the right pane, and folds or unfolds a level on iPhone with a two-finger pinch.
-  - **Hardware keyboard**: aligns shortcuts with the desktop (`⌘K` / `⌘⇧K` jump and commands, `⌘N` quick capture, `⌘⇧T` / `⌘⇧H` Today and Home, `⌘]` / `⌘[` zoom in and out, `⌘⌥←` / `⌘⌥→` back and forward, `⌘⌃←` / `⌘⌃→` pane focus, `⌘\` sidebar, `⌘⌥1–3` / `⌘⌥0` fold levels, `⌘↑` / `⌘↓` and `⌘⇧↑` / `⌘⇧↓` fold and move, and `⌘E` / `⌘⇧E` / `⌘⌥K` inline code, math, and link).
-- **Website, documentation, and blog at `flowie.org`**: brings English and Chinese user and build guides, engineering posts, downloads, the changelog with RSS, and the browser preview (`/app/`) together at <https://flowie.org>.
+- **Shortcuts & Menus**
+  - **Unified pairs**: Aligned cross-platform shortcuts (`⌘K` / `⌘⇧K`, `⌘E` / `⌘⇧E`, `⌘⇧T` / `⌘⇧H`, `⌘⌥R` / `⌘⌥T`, `⌘⌥1–3` / `⌘⌥0`, `⌘C` / `⌘⇧C`), Format submenus, and shared action icons.
+- **Editor & Outline**
+  - **Pills & math**: Steady-width `#tags`, `@mentions`, and dates; formulas expand only at the cursor.
+  - **Backlinks**: Group by parent path and open in parent context with single-line snippets.
+- **Performance & iOS**
+  - **Large outlines**: Faster search, folding, and completion on hundreds of thousands of bullets; smaller browser download.
+  - **iOS shell**: Floating navigation, quick `+` capture, `4×3` format grid, pinch-to-fold, adaptive iPad split view, and hardware keyboard shortcuts.
+- **Website**
+  - **flowie.org**: Unified docs, downloads, changelog, and browser preview at <https://flowie.org>.
 
 ### Fixed
 
-- **Browser emulated HiDPI scaling**: preserves full CSS logical viewport dimensions and Retina canvas backing resolution when `devicePixelRatio` is overridden in browser DevTools Device Mode or automated HiDPI viewports, preventing 2x layout magnification and pointer hit-test offset.
-- **iOS safe areas, outline geometry, keyboard bar, and SVG**: extends full-bleed backgrounds across safe areas without clipping, shifts active lines clear of inline completion popups, smooths floating top-bar scroll attenuation, pins the Format tile's `Aa` symbol on Chinese locales, raises Rosé Pine Dawn muted/accent tokens to WCAG AA (`>= 4.5:1`) across Desktop and iOS, pixel-snaps bullet/ring/guide/heading/math baselines with Songti SC journal serif fallback, stabilizes the keyboard accessory bar and 375pt format labels, and adds recursive `<tspan>` layout plus adaptive dark-mode surfaces in the SVG renderer.
-- **iOS sheets and toasts**: unifies `FlowieTheme` surfaces and `36pt` sheet styling across Sync Settings, Open-Source Notices, Share, Import/Export, Calendar, and Jump sheets, eliminates `LazyVGrid` ID collisions so leading blanks and days `1–6` always render in the calendar picker, makes 6-week calendars scrollable, opens Jump in large detent with opaque section headers and deduplicated page results, and refines `UndoToast` border/dark-mode appearance.
-- **Desktop settings, overlays, and secondary pages**: keeps Settings width independent of outline content width and adds real bottom scroll padding, moves `← Back` to the leading side across Settings, Trash, and read-only What's New, fixes shortcut recording pills and duplicate context-menu IDs, adds a clear-color swatch in Format menu, scales the Calendar grid cleanly across UI sizes with distinct Today/journal states, places Eye-Care badges in theme preview corners so all card titles stay untruncated, and adds clean ellipsis truncation across Palette and Trash rows.
-- **Desktop outline layout and typography**: renders zoomed page and journal titles with dedicated heading weight and click-to-edit date handling, aligns top bar, title, bullets, and backlinks to one horizontal axis, keeps multi-word and CJK inline code/link/tag pills continuous without overlap seams on `$…$` formula lines across both display and edit modes, frames responsive images without blank caption gaps, and aligns code/quote/numbered/query/backlink gutters and sidebar resize layering.
-- **Desktop controls and truncation**: adapts `on_accent` contrast when switching accent colors, keeps unchecked checkboxes and dark-mode off-state toggle thumbs clearly visible, borders high-contrast settings cards, enforces concentric inner radii and ellipsis truncation across menus, fields, and pickers, and unifies Chinese UI quotes.
-- **Zooming out**:
-  - Jumping back across multiple levels via breadcrumbs or intermediate ancestors preserves earlier parent scroll positions.
-  - Zooming out to an unvisited parent places the returned bullet (or its collapsed ancestor) near the upper third of the viewport without title-snap drift.
-- **Large outlines**:
-  - Scrolling upward after zooming out or jumping into a long outline pre-measures nearby rows so crossing wrapped paragraphs never jumps.
-  - Background height refinement no longer wakes or shifts the scrollbar.
+- **UI & Platforms**
+  - **Desktop UI**: Fixed Settings width, `← Back` placement, control contrast, alignment, and Chinese quotes.
+  - **Browser scaling**: Fixed 2x magnification and pointer offsets in high-DPI browser views.
+  - **iOS UI**: Fixed safe-area clipping, calendar grid, Jump sheet headers, and SVG dark mode.
+- **Outline**
+  - **Zoom & scroll**: Preserved scroll positions when zooming out and eliminated upward-scroll jumps on long paragraphs.
 
 ## [1.1.9] - 2026-12-06
 
@@ -180,197 +180,237 @@ Special thanks to [@zxhd863943427](https://github.com/zxhd863943427) for the det
 
 ### Changed
 
-- **Pasting code**: pasting a multiline snippet into a code bullet keeps it in that bullet, including indentation and blank lines. One undo restores the previous text.
-- **Markdown code blocks**: a fenced block imports as one code bullet. Each plain code bullet exports as its own fenced block.
-- **Opening large outlines**: the first screen appears while Flowie refines the heights of off-screen rows.
-- **Outline search and quick jump**: on large outlines you can keep typing while Flowie searches. New input replaces the pending query.
+- **Editor**
+  - **Code paste**: Pasting multiline snippets into a code bullet keeps them in one bullet with indentation intact.
+  - **Code export**: Markdown code blocks round-trip cleanly as single code bullets.
+- **Performance**
+  - **Fast open**: Large outlines show the first screen immediately while off-screen layout finishes smoothly.
+  - **Live search**: Typing continuously in search updates cleanly without waiting for earlier queries.
 
 ### Fixed
 
-- **Desktop windows**: a window closed while maximized reopens maximized, with its title-bar controls available.
-- **Quick jump**: arrow keys stop at the ends of the results and keep the selected entry visible, including after resizing the window.
-- **Large outlines**: expanding or collapsing all levels is faster on pages with thousands of sibling bullets.
-- **Branch menus**: Expand all below and Collapse all below act on the selected branches. Other branches keep their fold state.
-- **Scrolling**: a wheel or trackpad movement covers the same distance deep in a long outline as it does near the top.
-- **Scrollbar**: the outline stays in place when you grab the thumb, and dragging to either end reaches the first or last row.
-- **Back and Forward**: returning to a page restores the passage you were reading, even if the text selection is elsewhere. Typing resumes at that selection.
-- **Zooming out**: returning to the parent keeps the bullet you just left visible, near its previous position on screen.
+- **Window & Navigation**
+  - **Maximized state**: Windows closed while maximized reopen maximized cleanly.
+  - **Quick Jump**: Arrow navigation stops cleanly at list ends and keeps selection visible after resizing.
+  - **History**: Back and Forward restore your reading scroll position even when the cursor is elsewhere.
+  - **Zoom out**: Returning to a parent keeps the bullet you left visible near its previous position.
+- **Outline & Scrolling**
+  - **Bulk fold**: Expand all / Collapse all runs faster on pages with thousands of siblings.
+  - **Branch menu**: Expand/collapse below affects only selected branches.
+  - **Scrollbar**: Wheel distance and scrollbar dragging stay accurate all the way through long outlines.
 
 ## [1.1.8] - 2026-12-04
 
 ### Added
 
-- **Duplicate with ⌘D** (Ctrl+D on Windows and Linux): duplicates the selected bullets, or the one you are editing, right below themselves; it is also in the Outline menu.
-- **Leave a note with Enter**: in a note, pressing Enter again on an empty last line removes that line and starts the next bullet, as Enter at the end of the bullet would.
+- **Editor**
+  - **Duplicate**: Press `⌘D` (`Ctrl+D`) or use Outline → Duplicate to copy selected bullets right below.
+  - **Exit note**: Pressing `Enter` on an empty last line of a note starts the next bullet.
 
 ### Changed
 
-- **Inline markup only expands at the cursor**: while editing a bullet, markup characters (`**`, `*`, `~~`, `` ` ``, `==`, `{color}…{/}`, `\`) and web link addresses (`[label](url)`) stay folded away until the cursor or selection touches them (either edge included, so what Backspace or Delete removes next is always on screen), reducing line-wrap jumps when clicking into a bullet. Bullet links (`flowie:`) remain folded as before.
-- **Trash shortcut (macOS)**: File → Trash is now ⌘⌥⌫ instead of ⌘⇧⌦, which laptop keyboards can't type without Fn. Windows and Linux keep Ctrl+Shift+Delete.
-- **Math and mirror shortcuts (macOS)**: inline math is now ⌃⌘M and Mirror… is ⌘⌥⇧M, so ⌘M minimizes the window again (Window → Minimize shows it) and ⌘⌥M is left to macOS. Windows and Linux keep Ctrl+M and Alt+M.
-- **Theme swatches**: each theme in Settings → Appearance now shows a dot split diagonally into its background and accent color, so light and dark themes with the same accent tell apart at a glance.
-- **New built-in themes**: Catppuccin Latte, Gruvbox Light, Catppuccin Mocha and Tokyo Night join Flowie Light and Flowie Dark, plus a light and a dark High Contrast theme whose text meets WCAG AAA. Paper, Midnight and Black are gone; if you used one, Flowie switches to Flowie Light or Flowie Dark.
-- **Shift-Enter is a line break**: Shift-Enter now starts a new line inside a bullet or its note, everywhere. Notes open and close with ⌥Enter (Alt+Enter on Windows and Linux). The path, links and the window title show a bullet's first line, and Markdown export keeps the extra lines inside the list item.
-- **Agents attach images from a folder you choose**: the MCP `attach_image` tool now takes the `path` of an image file inside the folder set in Settings → Agent → Image folder instead of base64 bytes in `data`, and Flowie reads nothing outside it.
+- **Editor & Shortcuts**
+  - **Quiet markup**: Inline Markdown markers and link URLs stay hidden until your cursor touches them.
+  - **Shift-Enter**: Consistently inserts a line break inside bullets and notes (`⌥Enter` / `Alt+Enter` enters notes).
+  - **macOS keys**: Trash moved to `⌘⌥⌫`, inline math to `⌃⌘M`, and Mirror to `⌘⌥⇧M` (restoring `⌘M` Minimize).
+- **Appearance**
+  - **New themes**: Added Catppuccin Latte, Gruvbox Light, Catppuccin Mocha, Tokyo Night, and High Contrast Light/Dark (replacing Paper, Midnight, and Black).
+  - **Split swatches**: Theme dots show both background and accent colors at a glance.
+- **Agents**
+  - **Image folder**: AI assistants now attach images directly by path from your configured image folder.
 
 ### Fixed
 
-- **Typing `**`**: two stars typed before the closing pair were read as an empty italic and vanished from the bullet; they now stay as typed until the bold is closed.
-- **Settings → About in the browser**: Data showed "In memory (not saved)" even though the outline is saved in the browser's storage (OPFS); it now names where the outline lives again.
-- **"Copy Link" toast**: copying a bullet's link showed a literal `{count}` in the toast; it now reads normally.
-- **Returning to a page**: going back or zooming out after zooming in by clicking a bullet, a breadcrumb or a link lost the page's scroll position and the bullet you were on; both come back now.
+- **Editor**
+  - **Double stars**: Typing `**` stays visible until closed instead of disappearing as empty italics.
+  - **Link toast**: Copying a bullet link now formats its count properly.
+- **Navigation & Browser**
+  - **Return scroll**: Going back or zooming out restores the prior page's scroll position and bullet.
+  - **Browser data**: Settings → About accurately shows where the browser outline is saved.
 
 ## [1.1.7] - 2026-12-03
 
 ### Added
 
-- **Themes**: pick a light and a dark theme in Settings → Appearance. Flowie Light and Flowie Dark look as before; Paper, Midnight and Black are new, and you can make your own: **New Theme…** copies the current theme into `settings.json` with every color, radius and font written out, ready to edit (see the [UI framework guide](docs/dev/ui-framework.md)).
-- **Fonts and text size**: choose the interface, outline and code fonts, and set the interface size (11–18 px) and outline size (12–24 px) separately. Headings, notes and code scale with the outline size.
-- **Accent color "Theme"**: a new first choice keeps the theme's own accent color.
+- **Appearance**
+  - **Themes**: Pick separate light and dark themes, or click **New Theme…** to customize your own in `settings.json`.
+  - **Fonts & sizes**: Choose UI, outline, and code fonts independently, with separate UI and outline font sizes.
+  - **Theme accent**: Option to keep each theme's built-in accent color.
 
 ### Changed
 
-- **Settings**: the sidebar groups the tabs into Options and Integrations and has a search box that finds the tab holding a setting; each tab lays its settings out as cards of rows, with the control beside each one. Themes, accent color and fonts are picked from dropdowns, on/off settings use switches, and About now holds the version, language, settings file and data folder, outline statistics and contact links.
+- **Settings**
+  - **Card layout**: Grouped tabs into Options and Integrations with search filtering and grouped setting cards.
 
 ### Fixed
 
-- **Menu bar flashing (macOS)**: selecting text or editing no longer makes the menu bar flash and the Window menu disappear for a moment; the menus are rebuilt only when a menu or label changes, and checkmarks update in place.
+- **macOS**
+  - **Menu bar**: Text selection and typing no longer cause the menu bar or Window menu to flicker.
 
 ## [1.1.6] - 2026-12-03
 
 ### Changed
 
-- **Typing in large outlines is smoother**: typing a character now re-measures only the bullet you are editing instead of every bullet in the outline.
+- **Performance**
+  - **Smoother typing**: Typing stays responsive on large outlines without lag.
 
 ### Fixed
 
-- **Undo/Redo crash (`Cmd+Z`)**: fixed a crash when undoing or redoing operations that remove or change the currently edited/selected/zoomed bullet, by applying history updates to the outline page immediately before syncing native menus and window state, and clamping restored caret offsets safely.
-- **Shortcut macros**: a macro that opened What's New partway through no longer stops later edits from being saved until restart; undo and redo inside a macro step no longer mix its edits into an earlier step, and a macro that rolls back no longer leaves its removed bullets on screen.
-- **Outline after outside changes**: when sync, an AI assistant, or undo removes or shortens the bullet you are on, the outline now drops a stale selection, slash menu, drag target or hover card and keeps the text cursor inside the text, instead of acting on bullets that are gone or crashing.
-- **Move to / Mirror to a new page**: choosing a new page no longer leaves an empty page behind when nothing could be moved or mirrored, and moving a bullet that sync or an AI assistant deleted while the picker was open no longer crashes; the new page and the move undo together.
-- **Large selections**: with thousands of bullets selected, keeping the menu bar's checkmarks (color, block type) up to date no longer costs several milliseconds on every frame.
+- **Editor & Outline**
+  - **Undo crash**: Fixed crashes when undoing/redoing deletes or changes to the focused bullet.
+  - **Outside changes**: Deleting or shortening the active bullet via sync, agent, or undo safely clears stale popups and cursors.
+  - **Move / Mirror**: Canceling or emptying a move/mirror to a new page no longer leaves empty pages behind.
+  - **Large selection**: Selecting thousands of bullets no longer slows down responsiveness.
+- **Shortcuts**
+  - **Macros**: Fixed macros that open What's New, undo behavior, and rollbacks.
 
 ## [1.1.5] - 2026-12-02
 
 ### Added
 
-- **Page navigation and line-edge selection**: added `PageUp` / `PageDown` and `Shift+PageUp` / `Shift+PageDown` shortcuts across the outline, search, picker popups, settings, and auxiliary pages, and added `Shift+Home` / `Shift+End` (plus `Ctrl+Shift+A` / `Ctrl+Shift+E` on macOS) and visual-line `Home` / `End` navigation in wrapped/multiline text, block selection, and single-line fields.
+- **Navigation**
+  - **Page keys**: Added `PageUp` / `PageDown` scrolling and `Home` / `End` line-edge selection across outlines, search, and settings.
 
 ### Changed
 
-- **Full-page Settings & unified keybindings**: Settings now opens as a full navigation page integrated with Back/Forward history, shortcuts migrate cleanly to unified rule-based `bindings` supporting multi-keystroke sequences and layered contexts, and save errors offer an inline **Retry** action plus an unsaved-changes confirmation prompt on quit.
-- **UI refactoring**: refactored desktop UI components and unified page and settings layouts.
+- **Settings & UI**
+  - **Full-page Settings**: Settings now joins Back/Forward navigation history, with inline Retry and unsaved-change prompts on errors.
+  - **Unified layout**: Consistent visual controls across pages and settings.
 
 ### Fixed
 
-- **What's New and Trash layout**: both pages now respect the **Content width** and **Line spacing** settings (including cycling content width with the keyboard shortcut while open).
-- **Empty page editing & scroll to bottom**: clicking the blank area below the title on an empty zoomed page reliably starts a new child bullet, scrolling to the bottom reaches the end of the page, and browser hash navigation dismisses open overlays cleanly.
+- **UI**
+  - **Secondary pages**: What's New and Trash now follow Content width and Line spacing settings.
+  - **Empty pages**: Clicking below the title on an empty page reliably starts a new bullet; scrolling reaches the very bottom cleanly.
 
 ## [1.1.4] - 2026-12-02
 
 ### Added
 
-- **SVG images**: `image` bullets now support `.svg` files (stored, sized, rendered, copied, and synced across devices).
+- **Images**
+  - **SVG support**: Image bullets now store, display, copy, and sync `.svg` files.
 
 ### Changed
 
-- **Image bullets**: inserting an image while editing a bullet converts that bullet into an image bullet with its existing text as the caption, and pressing Backspace at the start of an image caption removes the image and converts the bullet back into a normal bullet.
+- **Editor**
+  - **Image bullets**: Inserting an image while editing turns that bullet into an image caption; Backspace at the start reverts it.
 
 ### Fixed
 
-- **flowie-server CLI**: exit with status `0` and print usage to stdout when passed `-h` or `--help` (fixes the Docker PR smoke check).
+- **Sync Server**
+  - **Help flag**: Passing `-h` or `--help` to `flowie-server` prints usage cleanly and exits normally.
 
 ## [1.1.3] - 2026-12-01
 
 ### Added
 
-- **Line spacing**: added a **Line spacing** setting in Settings → Editor with **Normal**, **Wide**, and **Relaxed** options.
+- **Editor**
+  - **Line spacing**: Choose Normal, Wide, or Relaxed outline spacing in Settings → Editor.
 
 ### Changed
 
-- **Settings → Editor**: moved **Content width** from Appearance into the Editor tab, and replaced the wide segmented bar for **Enter in paragraph** with a compact toggle switch and live status label.
-- **Shift+Enter to note**: pressing `Shift+Enter` in the middle of a bullet or paragraph now moves the text after the caret into the start of its note (stripping an adjacent line break in multiline paragraphs), instead of leaving it behind in the body.
-- **iOS Customize Toolbar**: replaced toggle switches with a two-section drag-and-drop list (**Top-Right Toolbar** and **Always in … Menu**) so buttons can be prioritized by order or kept in the `…` menu, and distinguished active states with distinct icons for Reading Mode (`book` / `book.fill`), Star (`star` / `star.fill`), Hide Completed (`checklist` / `eye.slash`), and Two Panes (`rectangle.split.2x1` / `rectangle.split.2x1.fill`).
+- **Settings & Editor**
+  - **Editor tab**: Moved Content width to Editor and turned the paragraph-Enter control into a compact toggle.
+  - **Shift+Enter**: Moves trailing text into the start of the bullet's note cleanly.
+- **iOS**
+  - **Customize Toolbar**: Drag-to-reorder toolbar sections with distinct active-state icons.
 
 ### Fixed
 
-- **Inline math baseline**: aligned inline KaTeX formulas with surrounding text baselines (fixing the negative `FontMetrics::descent` sign mismatch on macOS, respecting block/note font sizes and line spacing, and padding deep formulas such as fractions).
-- **iOS page toolbar**: capped visible top-right toolbar buttons in compact widths (`3` on top-level tabs, `1` on inline sub-pages) and truncated compact inline titles in `.principal` instead of letting long titles crush trailing items into a nested system overflow `…` menu, keeping unpinned/overflowed actions inside Flowie's own `…` menu and applying toolbar changes immediately without reopening the page.
+- **Editor & iOS**
+  - **Math baseline**: Aligned inline formulas with surrounding text across fonts and line spacing.
+  - **iOS toolbar**: Prevented long titles from squeezing toolbar buttons into system overflow menus and applied toolbar changes immediately.
 
 ## [1.1.2] - 2026-11-30
 
 ### Changed
 
-- **Self-hosted sync (Docker / GHCR)**: publish prebuilt multi-architecture `flowie-server` images (`linux/amd64`, `linux/arm64`) to GitHub Container Registry and default `docker-compose.yml` to the GHCR image.
-- **Documentation & website**: reorganized user and developer documentation and refreshed the README and website.
+- **Sync & Docs**
+  - **Self-hosting**: Prebuilt `flowie-server` container images make one-command self-hosted deployment easier.
+  - **Docs & site**: Refreshed documentation and website guides.
 
 ### Fixed
 
-- **Browser IME (Chinese / CJK input)**: fixed a duplicate first Latin character before composition and positioned the IME candidate window at the active caret.
-- **macOS packaging**: enabled Developer ID signing and Apple notarization in the release workflow.
+- **Browser & macOS**
+  - **CJK input**: Fixed duplicate first letters in browser Chinese input and aligned the candidate window with the cursor.
+  - **macOS signing**: Enabled Developer ID signing and Apple notarization for releases.
 
 ## [1.1.1] - 2026-11-29
 
 ### Added
 
-- **Self-hosted sync (Docker)**: added `Dockerfile`, `docker-compose.yml`, and `.dockerignore` to run `flowie-server` with persistent `/data` storage in one command (`docker compose up -d --build`).
+- **Sync**
+  - **Docker setup**: Added `Dockerfile` and `docker-compose.yml` to run a persistent self-hosted sync server in one command.
 
 ### Changed
 
-- **Paragraphs & Settings → Editor**: pressing Enter inside a paragraph now inserts a line break first, and pressing Enter a second time on the trailing empty line creates the next paragraph (empty paragraphs still turn back into bullets). Added a new **Editor** tab in Settings to switch between line break (double-Enter) and immediate split.
-- **Content width**: the default content width in Settings → Appearance is now **Medium** instead of Full.
-- **Browser app**: now renders Flowie's full desktop GPUI interface 1:1 on an HTML `<canvas>` (`gpui_web` via WebGPU/WebGL2) instead of a separate Preact/DOM rewrite, keeping OPFS local persistence (`sqlite-wasm-rs` `memvfs`), bundled fonts and LaTeX math, server sync (`FetchHttpClient`), and offline PWA support.
+- **Editor & Appearance**
+  - **Paragraph Enter**: Pressing `Enter` inside a paragraph adds a line break first, and `Enter` on an empty line starts the next paragraph (configurable in Settings → Editor).
+  - **Default width**: Content width now defaults to **Medium**.
+- **Browser**
+  - **Native parity**: Browser app now renders the exact same desktop interface smoothly with local offline storage and sync.
 
 ## [1.1.0] - 2026-11-29
 
 ### Added
 
-- **Sync**: keep your outline the same across your computers through a Flowie server you run yourself (`flowie-server`, see `docs/sync.md`). Turn it on in Settings → Sync with the server's address and a device token. Each bullet and each of its fields sync on their own (images, stars and saved searches included), so edits made on different devices at once, or offline, all come through; the row you are typing in takes what changed elsewhere when you leave it. When two devices change the same text at the same time, the version that loses is kept under Settings → Sync → Conflict copies, to restore as a bullet or dismiss. To take the server's outline instead of merging this device's into it, use Start over from the server in the same tab; the replaced outline is kept beside the database. Before the first sync with a server, Flowie keeps a copy of the database beside it, and a new device joining an outline doesn't add its untouched tutorial to it. An icon in the top bar shows whether sync is up to date, syncing or offline.
-- **iCloud sync (Mac App Store version)**: choose iCloud in Settings → Sync to keep your outline in step across your Macs, iPhone and iPad through your iCloud account's private database with nothing to set up (macOS 14 or later on the Mac). Images sync once before the bullets that show them; signing out of iCloud stops sync and keeps the outline on the device. Versions not from the Mac App Store report iCloud unavailable and can sync with your own server.
-- **Browser app (preview)**: hosted at `https://wesleyel.github.io/flowie/app/` and deployable on any HTTPS static site as well as `flowie-server serve --web web/dist`. Runs the same Rust core compiled to WebAssembly over local OPFS storage, with optional server sync (including cross-origin sync to `flowie-server`), appearance and language settings, rich-text and LaTeX math rendering, keyboard editing and `/` block types, saved searches, calendar and journal navigation, Recently Deleted with restore, import and export of Markdown, plain text, OPML and `.flowie` packages (⌘⇧I / ⌘⇧E), pasted/dropped/`/image` images stored locally and synced, a command menu, rebindable shortcuts (Settings → Shortcuts), Settings → About with open-source notices, the tutorial outline, and PWA installation with offline updates.
-- **System tray (Windows & Linux)**: closing the window can now hide Flowie to the system tray so it stays running in the background (including MCP access) and reopens from the tray icon or menu. Settings → General lets you choose between Ask, Hide to tray, and Quit, with automatic fallback to quitting on desktops without a system tray host.
+- **Sync**
+  - **Self-hosted sync**: Sync outlines, images, stars, and saved searches across computers in Settings → Sync with conflict recovery and cloud status icon.
+  - **iCloud sync**: Automatic Apple iCloud sync on Mac App Store builds (macOS 14+) across Mac, iPhone, and iPad.
+- **Browser**
+  - **Browser preview**: Run Flowie directly in any modern browser with offline access, local storage, math, images, import/export, and optional sync.
+- **Desktop**
+  - **System tray**: Windows and Linux windows can hide to the system tray on close instead of quitting (configurable in Settings → General).
 
 ### Changed
 
-- **Settings → Sync**: a single status box under Off / iCloud / My own server shows whether sync is up to date (with last-synced time), syncing, offline with the reason, or unavailable, matching the cloud icon in the top bar.
-- **Browser app**: long pages virtualize rows so only bullets near the window are drawn, sync changes appear live while typing in another bullet, and the layout adapts across desktop and mobile widths with persistent offline storage when supported.
-- **Markdown export**: code rows are exported (and copied) as fenced code blocks so re-importing Markdown preserves them, and plain-text export keeps code verbatim.
-- **Database**: upgrades to format 6 (recording per-field timestamps and move origins for sync) with an automatic `flowie.sqlite.backup-v5-<timestamp>` backup before upgrading. Flowie 1.0.x cannot open format 6 databases.
+- **Sync & Storage**
+  - **Status card**: Unified sync status view in Settings → Sync matching the top bar icon.
+  - **Data upgrade**: One-time outline upgrade with automatic local backup for sync readiness (Flowie 1.0.x cannot open upgraded files).
+- **Browser & Export**
+  - **Live browser**: Smooth scrolling on long pages, live sync updates while typing, and responsive layouts across screen widths.
+  - **Markdown code**: Code bullets export cleanly as code blocks so re-importing preserves them.
 
 ### Fixed
 
-- **Linux AppImage**: bundles `libxkbcommon`, `libxkbcommon-x11` and `libxcb-xkb`, so the AppImage starts on light X11 desktops (i3, Openbox, XFCE) where those libraries aren't installed.
-- **Linux alerts**: confirmation dialogs such as deleting from the Trash forever use Flowie's own themed sheet and wrap long explanations instead of cutting them off.
-- **Markdown import**: fenced code blocks (```` ``` ```` and `~~~`) import line by line as code rows without turning `#` comments or `-` lines into headings or list items, and prose articles without list markers import paragraphs as paragraph rows.
-- **Scrolling**: editing text to the same length, changing an image, zooming between pages, or folding deeply nested rows keeps the scrollbar height map aligned without rescanning every row twice.
+- **Linux**
+  - **AppImage**: Launches cleanly on lightweight Linux desktops out of the box.
+  - **Alerts**: Confirmation sheets wrap long messages cleanly.
+- **Import & Scrolling**
+  - **Markdown import**: Keeps code blocks intact and imports prose articles cleanly as paragraphs.
+  - **Scrolling**: Editing text or folding deep trees keeps scrollbar sizing steady.
 
 ## [1.1.0-rc.2] - 2026-11-28
 
 ### Fixed
 
-- **iCloud sync (Mac App Store version)**: the build now names CloudKit's production environment, which App Store Connect requires before it accepts a build that syncs through iCloud.
+- **iCloud**
+  - **App Store build**: Enabled the production iCloud setup required by App Store Connect.
 
 ## [1.1.0-rc.1] - 2026-11-28
 
 ### Added
 
-- **System tray (Windows & Linux)**: closing the window can now hide Flowie to the system tray so it stays running in the background (including MCP access) and reopens from the tray icon or menu. By default, closing asks whether to hide to the tray or quit (with a “Remember my choice” checkbox), and Settings → General lets you switch between Ask, Hide to tray, and Quit. On desktops without a system tray host (such as GNOME without an AppIndicator extension), closing falls back to quitting automatically.
-- **Sync**: keep your outline the same on your computers through a Flowie server you run yourself (`flowie-server`, see docs/sync.md). Turn it on in Settings → Sync with the server's address and a device token. Each bullet and each of its fields sync on their own (images, stars and saved searches included), so edits made on different devices at once, or offline, all come through; the row you are typing in takes what changed elsewhere when you leave it. When two devices change the same text at the same time, the version that loses is kept under Settings → Sync → Conflict copies, to restore as a bullet or dismiss. To take the server’s outline instead of merging this device’s into it, use Start over from the server in the same tab; the replaced outline is kept beside the database. Before the first sync with a server, Flowie keeps a copy of the database beside it, and a new device joining an outline doesn't add its untouched tutorial to it. A server this outline didn't sync with last gets all of it, bullets written before sync was turned on included. An icon in the top bar shows whether sync is up to date, syncing or offline.
-
-- **iCloud sync (Mac App Store version)**: choose iCloud in Settings → Sync to keep the outline the same on your Macs and, with the coming iPhone app, your iPhone, through your iCloud account's private database with nothing to set up. It syncs bullet by bullet like a server does (conflict copies and the snapshot before the first sync included); signing out of iCloud stops it and keeps the outline here. Versions not from the Mac App Store say iCloud is unavailable in that build and can sync with your own server. Images sync too: each image file is stored in iCloud once, before the bullets that show it. Needs macOS 14 or later.
-
-- **Browser (preview)**: `flowie-server serve --web web` also serves a browser version that syncs with it: open the server's address, paste a device token, and work with the outline: open any bullet as a page, fold, add, edit, tick off and delete bullets, with Enter, Tab and Shift-Tab as on the desktop; search with the desktop's filters, star pages, open today's journal page, see images, and undo with ⌘Z or Ctrl+Z. It keeps the outline in the browser's storage and its own files in a service worker, so it opens offline too and can be installed as an app, and runs the same core as the desktop app, compiled to WebAssembly.
+- **Desktop & Sync**
+  - **System tray**: Hide to tray on close for Windows and Linux.
+  - **Self-hosted sync**: Multi-device sync with conflict copies and cloud status indicator.
+  - **iCloud sync**: Built-in private iCloud sync for Mac App Store builds (macOS 14+).
+- **Browser**
+  - **Web preview**: Run Flowie offline in a browser with sync support when served alongside `flowie-server`.
 
 ### Changed
 
-- **Settings → Sync**: the page is laid out more simply: under the choice of Off, iCloud or your own server, one box shows where sync stands (up to date with the time of the last sync, syncing, can’t sync with the reason, or iCloud unavailable), and the server fields only show when your own server is chosen. The top bar’s cloud uses the same states: a check when up to date, red with an alert when sync fails, and it also shows when sync is on but not yet connected.
-- **Markdown export**: code rows are exported (and copied) as fenced code blocks, so they come back as code when the Markdown is imported again, and plain-text export keeps code exactly as written.
-- **Database**: the outline's database moves to a new format that records what syncing bullets between devices will need: when each field of a bullet was last changed, the bullet a moved one came from, and room for fields written by newer versions. Opening an outline upgrades it once and keeps a backup beside it (`flowie.sqlite.backup-v5-<timestamp>`). Flowie 1.0.x can't open the upgraded database.
+- **Sync & Storage**
+  - **Status UI**: Simplified Settings → Sync status box and top bar indicator.
+  - **Data upgrade**: One-time outline upgrade with automatic backup before enabling sync.
+- **Markdown**
+  - **Code export**: Preserves code blocks cleanly on export and copy.
 
 ### Fixed
 
-- **Markdown import**: fenced code blocks (```` ``` ```` and `~~~`) now import line by line as code rows without turning `#` comments or `-` lines into headings or list items, and articles with headings and paragraphs (and no list markers) now import prose as joined paragraph rows instead of bullets.
-- **Scrolling**: editing text to the same length, changing an image, zooming between pages, or folding deeply nested rows no longer leaves the scrollbar height map out of sync, and large zoom or search switches no longer scan every row twice.
+- **Import & Scrolling**
+  - **Markdown import**: Keeps code blocks and prose paragraphs accurate on import.
+  - **Scrolling**: Fixed scrollbar height alignment across edits and deep folds.
 
 ## [1.0.1] - 2026-11-26
 
@@ -378,28 +418,31 @@ Special thanks to [@zxhd863943427](https://github.com/zxhd863943427) for the det
 
 ### Added
 
-- **Shortcuts**: Settings → Shortcuts has a search box that finds a shortcut by its name (in English too), or by its keys as shown (⌘B) or typed (cmd-b).
-- **Scrolling**: ⌘⌥↓ scrolls to the end of the page and ⌘⌥↑ back to the top (Ctrl+End and Ctrl+Home on Windows and Linux), also in the Outline menu.
-- **Content width**: limit how wide the outline's text grows in a wide or full-screen window, for easier reading: narrow, medium or full width, in Settings → Appearance or with ⌃⌘W (Alt+W on Windows and Linux), which switches between them. The page title and rows sit in a centered column; full width, as before, is the default.
-- **Slash menu**: `、` at the start of a word opens the slash menu too. Chinese input methods type it for the / key, so you no longer have to switch to English input first.
+- **Settings & Navigation**
+  - **Shortcut search**: Search shortcuts by name (English too) or keystroke in Settings → Shortcuts.
+  - **Jump top/bottom**: `⌘⌥↑` / `⌘⌥↓` (`Ctrl+Home` / `Ctrl+End`) scroll straight to the top or bottom of a page.
+  - **Content width**: Narrow, Medium, or Full reading width in Settings → Appearance or `⌃⌘W` (`Alt+W`).
+- **Editor**
+  - **Chinese `/` trigger**: Typing `、` at the start of a word also opens the slash menu.
 
 ### Changed
 
-- **Settings**: the Appearance tab groups its settings, with a line between groups: the theme and accent color with their preview right under them, then content width, then language.
-- **Scrolling**: rows fade out as they scroll under the top bar instead of being cut off at its edge.
+- **UI**
+  - **Appearance groups**: Grouped Settings → Appearance into Theme & Accent, Width, and Language.
+  - **Top bar fade**: Rows fade smoothly under the top bar instead of clipping sharply.
 
 ### Fixed
 
-- **Folding**: expanding or collapsing a bullet with its arrow keeps the page where it is. It used to scroll to the bullet being edited when that was below, so expanding a long subtree above it jumped to the bottom.
-- **Performance**: folding or unfolding a bullet with many rows under it (or expanding everything) no longer stutters. Past about 150 rows, they appear or go at once instead of each growing or shrinking in.
-- **Scrolling**: in a long outline the scrollbar has the right size from the start and no longer jumps as you scroll, and dragging it takes you where it points, to the end of the page in one go. Rows not drawn yet used to count as having no height; Flowie now works out each row's height from its text (measuring each character's width once and breaking lines the way the row does), and the heights of drawn rows replace those.
-- **Markdown import**: headings now give the imported outline its structure: everything under a heading, down to the next heading of the same or a higher level, goes under it. `####` to `######` headings import as level-3 headings instead of rows that start with hashes, and a paragraph separated by a blank line becomes a paragraph row of its own instead of being added to the note of the item above, so a long article no longer ends up in one huge note.
-- **Memory**: undo history takes far less memory. An undo step now keeps one copy of each bullet as it was before the step, instead of copies from before and after every change; importing Moby-Dick five times used to add about 13 MB for undo and now adds under 1 MB.
-- **Trash**: deleting bullets forever, or emptying the Trash, gives the space back: the database file shrinks once enough of it is free, instead of keeping its size.
-- **Editing**: pressing Enter on the last row in the window scrolls the new row into view instead of leaving it just below the edge.
-- **Paragraphs**: Enter on a paragraph starts another paragraph instead of a bullet, like to-dos and numbered items; Enter on an empty paragraph turns it into a bullet.
-- **Code blocks**: pasting several lines of text into a code row no longer reads them as an outline. Each line becomes a code row of its own, exactly as written, so `#` comments, `-` and indentation stay code.
-- **Search**: with a search filter on, copying bullets copies only the rows the filter shows, as they appear. Cut still takes whole bullets, since it moves them, and deleting a bullet whose children the filter hides now says how many hidden bullets went to the Trash with it.
+- **Performance & Memory**
+  - **Smooth folding**: Expanding or collapsing large subtrees no longer stutters or jumps to a far-away cursor.
+  - **Accurate scrollbar**: Scrollbar thumb size and dragging reach the end cleanly without jumping.
+  - **Leaner undo**: Multi-step undo uses far less memory on large imports.
+  - **Trash reclaim**: Permanently deleting items or emptying Trash shrinks file size on disk.
+- **Editor & Search**
+  - **Scroll on Enter**: Adding a bullet at the bottom edge scrolls it into view.
+  - **Paragraphs & code**: Enter in paragraphs keeps paragraph style; multi-line code paste stays code.
+  - **Filtered copy**: Copying during a search copies only visible rows, and deleting hidden children reports the total count.
+  - **Markdown headings**: Multi-level headings and blank-line paragraphs import with accurate outline structure.
 
 ## [1.0.0] - 2026-11-26
 
@@ -407,24 +450,25 @@ Special thanks to [@zxhd863943427](https://github.com/zxhd863943427) for the det
 
 ### Added
 
-- **Linux**: the window has a title bar on every desktop. Flowie asks the window manager to draw one, and on GNOME under Wayland, which doesn't, the menu bar becomes the title bar: drag it to move the window, double-click it to maximize, right-click it for the window menu. It carries the window buttons in the desktop's layout, and the window gets a border, a shadow and resize edges. `FLOWIE_X11=1` runs Flowie through X11 (XWayland) instead.
-- **Linux**: releases include a preview build for x86_64: an AppImage, and a tar.gz to extract into `~/.local`. Both bring a desktop entry, icons and the `.flowie` file type, and the AppImage's own path is what Settings → Agent gives MCP clients.
+- **Linux**
+  - **Window chrome**: Native title bar support across desktops, draggable menu-bar title on GNOME Wayland, and `FLOWIE_X11=1` fallback.
+  - **Linux builds**: Preview x86_64 AppImage and tar.gz bundles with desktop entry and `.flowie` association.
 
 ### Changed
 
-- **Platform support**: macOS is the primary release; Windows x64 and Linux x86_64 are available as previews.
-- **Journal**: the Journal and each day's page now have fixed IDs instead of being found by their text. Imported copies of older journal pages remain ordinary outline pages; Today and the calendar use the new journal.
-- **Linux**: the socket that `flowie mcp` and a second launch use to reach the running app is now in your runtime folder (`$XDG_RUNTIME_DIR`, usually `/run/user/<uid>`) rather than in `/tmp`.
-- **Storage**: a bullet's position among its siblings is now a short text key that a new bullet or a move can always fit between, so inserting or moving a bullet changes only that bullet and never renumbers its siblings. This changes the database format: a database from an earlier release candidate is kept beside the new one as `<database>.old-<timestamp>` and Flowie starts with an empty outline.
-- **Storage**: a star is now saved on its bullet, with its place in the starred list, instead of in one shared list, so two devices can star bullets at the same time once sync arrives. Saved searches are kept apart from this device's own state (window, scroll, open page), as preferences that will sync. Starring is still not an undo step, and undo no longer touches stars.
-- **Trash**: a deleted bullet now stays in the outline's data, marked as deleted, instead of being copied into a separate Trash list, so deleting and restoring can sync once sync arrives. The Trash page lists and restores entries as before. A few things differ: **Delete forever** asks first and is final, and undo no longer brings back what it removed; a bullet deleted inside one you deleted later is part of that entry and gets its own entry once the outer one is restored; entries older than 30 days are also cleared at launch; and opening a journal day whose page is in the Trash brings the page back with what you wrote instead of starting an empty one.
-- **Storage**: 1.0 establishes database format 5. Future updates can migrate 1.0 and later databases in place after making a backup as `<database>.backup-v<format>-<timestamp>`. Flowie keeps the three newest backups; if the copy or upgrade fails, the database is left untouched.
+- **Platforms & Journal**
+  - **Platform tiers**: macOS is the primary release; Windows x64 and Linux x86_64 are previews.
+  - **Stable Journal**: Today and calendar pages stay reliably linked even when renamed or restored.
+- **Trash & Storage**
+  - **Unified Trash**: Restoring a parent restores nested deleted items, deleting forever prompts once, and 30-day-old Trash items clear automatically.
+  - **Safe upgrades**: Automatic backups before future upgrades, preserving earlier candidate files separately.
 
 ### Fixed
 
-- **Windows**: PR test builds now embed the DirectX shaders instead of looking for them on the CI machine. Windows test and release packages link the Visual C++ runtime statically so it doesn't have to be installed separately.
-- **Storage**: a database saved by a newer Flowie, or one that can't be opened, no longer opens silently as an empty outline: the window stays empty, without the tutorial, a banner says what happened and that nothing in the window is saved, and the database file is left untouched.
-- **Files**: when the file dialog can't open, importing, exporting and inserting images say so instead of doing nothing. On Linux this happens without xdg-desktop-portal, and the message says what to install.
+- **Desktop & Storage**
+  - **Windows launch**: Windows packages run out of the box without extra installs.
+  - **Open errors**: Unreadable or newer-version files never silently start empty—a clear banner protects the file on disk.
+  - **File dialog hints**: Clear error prompts when a Linux desktop lacks a file picker.
 
 ## [1.0.0-rc.6] - 2026-11-25
 
@@ -576,7 +620,10 @@ Flowie 1.0.0's first release candidate, free software under GPL-3.0-or-later. Th
 
 - **Dependencies**: bundle SQLite 3.54.1 through rusqlite 0.43 to fix CVE-2026-119375.
 
-[Unreleased]: https://github.com/wesleyel/flowie/compare/v1.2.0-rc.1...HEAD
+[Unreleased]: https://github.com/wesleyel/flowie/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/wesleyel/flowie/compare/v1.2.1...v1.2.2
+[1.2.1]: https://github.com/wesleyel/flowie/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/wesleyel/flowie/compare/v1.2.0-rc.1...v1.2.0
 [1.2.0-rc.1]: https://github.com/wesleyel/flowie/compare/v1.1.9...v1.2.0-rc.1
 [1.1.9]: https://github.com/wesleyel/flowie/compare/v1.1.8...v1.1.9
 [1.1.8]: https://github.com/wesleyel/flowie/compare/v1.1.7...v1.1.8

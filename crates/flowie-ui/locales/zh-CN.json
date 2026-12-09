@@ -13,6 +13,7 @@
   "outline": {
     "linked_from": "引用来源",
     "mirrored_in": "镜像位置",
+    "footer_show_more": "再显示 {count} 条",
     "show_more": "展开全部",
     "show_less": "收起",
     "reading_mode_badge": "阅读模式",
@@ -66,6 +67,7 @@
   },
   "toast": {
     "page_created": "已在主页下新建页面「{name}」",
+    "up_to_date": "当前 {version} 已是最新版本。",
     "mirror_into_self": "不能把条目镜像到它自身内部",
     "nothing_to_import": "没有可导入的内容",
     "import_package_alone": "请一次只导入一个 Flowie 分享包，不要同时选择其他文件。",
@@ -446,7 +448,23 @@
       "open": "打开",
       "data_hint": "大纲数据库和图片。",
       "group": {
-        "contact": "联系我们"
+        "contact": "联系我们",
+        "updates": "版本更新"
+      },
+      "updates": {
+        "auto_check": "自动检查更新",
+        "auto_check_hint": "启动时在后台静默检查是否有新版本。",
+        "prereleases": "接收候选版（-rc）更新",
+        "prereleases_hint": "在正式版发布前提前接收候选测试版本提示。",
+        "status": "软件更新",
+        "check_now": "检查更新",
+        "checking": "正在检查更新…",
+        "up_to_date": "当前已是最新版本。",
+        "available": "发现新版本 Flowie {version}。",
+        "downloading": "正在下载更新（{percent}%）…",
+        "installing": "正在安装更新…",
+        "failed": "检查更新失败：{error}",
+        "view": "查看更新…"
       },
       "feedback_hint": "通过邮件报告问题或提出建议。",
       "write": "写邮件…",
@@ -473,7 +491,8 @@
       "feedback": "发送反馈…",
       "privacy": "隐私政策",
       "terms": "使用条款",
-      "whats_new": "新功能"
+      "whats_new": "新功能",
+      "check_updates": "检查更新…"
     },
     "file": {
       "title": "文件",
@@ -861,5 +880,28 @@
     "hint": "{save} 保存 · {open} 打开 · Esc 关闭",
     "hint_draft": "{save} 保存 · {open} 打开 · {clear} 清空",
     "target_missing": "目标节点已删除，已改存至今日日记"
+  },
+  "update_banner": {
+    "available": "新版本 Flowie {version} 已发布",
+    "view": "查看更新",
+    "dismiss": "忽略"
+  },
+  "update_dialog": {
+    "title": "新版本 Flowie {version} 可用",
+    "subtitle": "当前版本 {current} · 发布于 {date}",
+    "candidate": "候选版",
+    "no_notes": "可在 flowie.org 查看完整更新日志。",
+    "open_notes": "完整更新日志 ↗",
+    "open_download": "前往下载页 ↗",
+    "downloading_pct": "正在下载 {done} / {total}（{percent}%）",
+    "downloading_bytes": "正在下载（{done}）…",
+    "installing": "正在安装更新并准备重启…",
+    "skip": "跳过此版本",
+    "later": "稍后",
+    "install": "立即更新并重启",
+    "refresh_install": "刷新以更新",
+    "open_app_store": "前往 App Store 更新 ↗",
+    "retry": "重试",
+    "unavailable": "当前安装包暂不支持自动替换，请前往下载页手动获取。"
   }
 }

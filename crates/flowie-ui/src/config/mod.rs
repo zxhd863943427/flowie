@@ -391,6 +391,10 @@ pub struct AppConfig {
     pub smooth_scroll: bool,
     pub seen_version: Option<String>,
     pub whats_new_after_updates: bool,
+    pub auto_check_updates: bool,
+    pub update_prereleases: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub skipped_update_version: String,
     pub close_action: CloseAction,
     pub paragraph_enter: ParagraphEnter,
     #[serde(default)]
@@ -423,6 +427,9 @@ impl Default for AppConfig {
             smooth_scroll: true,
             seen_version: None,
             whats_new_after_updates: true,
+            auto_check_updates: true,
+            update_prereleases: false,
+            skipped_update_version: String::new(),
             close_action: CloseAction::default(),
             paragraph_enter: ParagraphEnter::default(),
             typewriter_mode: false,
@@ -901,5 +908,21 @@ mod tests {
         assert_eq!(reloaded.effective_sidebar_width(1.0, 1200.0), 380.0);
         assert_eq!(reloaded.effective_sidebar_width(1.5, 2000.0), 570.0);
         assert_eq!(clamp_sidebar_width(100.0, 1.0, 1200.0), 180.0);
+    }
+
+    #[test]
+    fn update_settings_default_and_round_trip() {
+        let cfg = AppConfig::from_json_str("{}").unwrap();
+        assert!(cfg.auto_check_updates);
+        assert!(!cfg.update_prereleases);
+        assert!(cfg.skipped_update_version.is_empty());
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("skipped_update_version"));
+
+        let raw = r#"{"auto_check_updates":false,"update_prereleases":true,"skipped_update_version":"1.2.3"}"#;
+        let parsed = AppConfig::from_json_str(raw).unwrap();
+        assert!(!parsed.auto_check_updates);
+        assert!(parsed.update_prereleases);
+        assert_eq!(parsed.skipped_update_version, "1.2.3");
+        assert_eq!(AppConfig::from_json_str(&serde_json::to_string(&parsed).unwrap()).unwrap(), parsed);
     }
 }

@@ -192,6 +192,12 @@ impl SyncDriver {
                     for blob in blobs {
                         ws.record_blob(blob);
                     }
+                    // Ask for the next batch before merging this one, which leaves the cursor
+                    // at `batch.cursor`, so the network overlaps the merge on a long catch-up.
+                    if batch.more {
+                        let call = Call::Fetch { cursor: Some(batch.cursor.clone()), wait: Duration::ZERO };
+                        self.fetching = self.fetches.send((Duration::ZERO, call)).is_ok();
+                    }
                     self.engine.on_fetched(ws, batch);
                 }
                 Answer::Fetched(Err(error)) => {

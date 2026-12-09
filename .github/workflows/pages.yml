@@ -1,31 +1,12 @@
 name: Web App & Site Sync
 
-# 1. Builds the WebAssembly browser preview (web/dist) on pull requests and main pushes.
-# 2. On main, publishes flowie-web-dist.tar.gz to the rolling `web-preview` GitHub prerelease
+# 1. On main pushes (or manual dispatch), builds the WebAssembly browser preview (web/dist),
+#    publishes flowie-web-dist.tar.gz to the rolling `web-preview` GitHub prerelease
 #    (consumed by wesleyel/flowie-site for https://flowie.org/app/), deploys lightweight
 #    redirects at https://wesleyel.github.io/flowie/* for older installed clients, and triggers
 #    Cloudflare Pages (`FLOWIE_SITE_DEPLOY_HOOK`) to rebuild flowie.org.
+#    (Pull request builds and E2E checks run once in ci.yml's `web` job.)
 on:
-  pull_request:
-    paths:
-      - 'web/**'
-      - 'scripts/release/build-web.sh'
-      - 'assets/icon.png'
-      - 'crates/flowie-app/**'
-      - 'crates/flowie-ui/**'
-      - 'crates/flowie-services/**'
-      - 'crates/flowie-editor/**'
-      - 'crates/mathglyph/**'
-      - 'crates/scrollmap/**'
-      - 'crates/midrank/**'
-      - 'crates/outlinemd/**'
-      - 'crates/treeloom/**'
-      - 'crates/flowie-core/**'
-      - 'crates/flowie-doc/**'
-      - 'crates/flowie-sync/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/pages.yml'
   push:
     branches: [main]
     paths:
@@ -33,9 +14,11 @@ on:
       - 'CHANGELOG.zh-CN.md'
       - 'web/**'
       - 'scripts/release/build-web.sh'
+      - 'scripts/ci/ensure-web-tools.sh'
       - 'assets/icon.png'
       - 'crates/flowie-app/**'
       - 'crates/flowie-ui/**'
+      - '!crates/flowie-ui/src/platform/desktop/**'
       - 'crates/flowie-services/**'
       - 'crates/flowie-editor/**'
       - 'crates/mathglyph/**'
@@ -56,40 +39,32 @@ permissions:
 
 concurrency:
   group: pages-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
+      - run: rustup toolchain install --profile minimal
       - run: rustup target add wasm32-unknown-unknown && rustup component add llvm-tools
       - uses: Swatinem/rust-cache@v2
         with:
+          key: web-release
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Install wasm-opt
-        run: |
-          version="version_134.a"
-          archive="binaryen-${version}-x86_64-linux.tar.gz"
-          curl -fsSL -o "${RUNNER_TEMP}/${archive}" \
-            "https://github.com/WebAssembly/binaryen/releases/download/${version}/${archive}"
-          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
-          mkdir -p "${RUNNER_TEMP}/binaryen"
-          tar -xzf "${RUNNER_TEMP}/${archive}" --strip-components=1 -C "${RUNNER_TEMP}/binaryen"
-          rm -f "${RUNNER_TEMP}/${archive}"
-          echo "${RUNNER_TEMP}/binaryen/bin" >> "$GITHUB_PATH"
+      - name: Ensure prebuilt web tools (wasm-bindgen, wasm-opt, cargo-about)
+        run: bash scripts/ci/ensure-web-tools.sh wasm-bindgen wasm-opt cargo-about
       - name: Build browser app
         run: sh scripts/release/build-web.sh
       - name: Package browser app archive
         if: github.ref == 'refs/heads/main'
         run: tar -czf "${RUNNER_TEMP}/flowie-web-dist.tar.gz" -C web/dist .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main'
         with:
           name: web-dist

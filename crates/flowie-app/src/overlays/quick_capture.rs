@@ -1069,12 +1069,15 @@ impl Render for QuickCapturePanel {
                     .child(div().size_full().rounded(theme.radius.lg).shadow(vec![shadow]).overflow_hidden().child(card))
                     .into_any_element();
             }
+            // Windows draws no edge around the window (see `hide_popup_border`), and macOS
+            // draws its shadow and edge itself.
             return div()
                 .key_context(key_ctx)
                 .capture_key_down(cx.listener(Self::on_capture_key_down))
                 .on_action(cx.listener(Self::on_dispatch_action))
                 .size_full()
                 .rounded(theme.radius.lg)
+                .when(platform::OS == Os::Windows, |d| d.border_1().border_color(theme.colors.border))
                 .overflow_hidden()
                 .child(card)
                 .into_any_element();

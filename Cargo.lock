@@ -1805,7 +1805,7 @@ checksum = "8ce81f49ae8a0482e4c55ea62ebbd7e5a686af544c00b9d090bba3ff9be97b3d"
 
 [[package]]
 name = "flowie-app"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1840,11 +1840,11 @@ dependencies = [
 
 [[package]]
 name = "flowie-bench-support"
-version = "1.2.1"
+version = "1.2.2"
 
 [[package]]
 name = "flowie-cloudkit"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "flowie-doc",
  "serde",
@@ -1853,7 +1853,7 @@ dependencies = [
 
 [[package]]
 name = "flowie-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chrono",
  "crc32fast",
@@ -1877,8 +1877,9 @@ dependencies = [
 
 [[package]]
 name = "flowie-doc"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
+ "flowie-bench-support",
  "flowie-core",
  "flowie-sync",
  "serde",
@@ -1889,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "flowie-editor"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "flowie-core",
  "scrollmap",
@@ -1897,7 +1898,7 @@ dependencies = [
 
 [[package]]
 name = "flowie-ffi"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chrono",
  "flowie-core",
@@ -1912,7 +1913,7 @@ dependencies = [
 
 [[package]]
 name = "flowie-server"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "axum",
  "flowie-core",
@@ -1931,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "flowie-services"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chrono",
  "flowie-cloudkit",
@@ -1942,16 +1943,21 @@ dependencies = [
  "futures",
  "gpui-pre",
  "gpui-pre-http-client",
+ "js-sys",
+ "self-replace",
  "serde",
  "serde_json",
+ "sha2",
  "sqlite-wasm-rs",
+ "tempfile",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
 ]
 
 [[package]]
 name = "flowie-sync"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "flowie-core",
  "proptest",
@@ -1968,7 +1974,7 @@ dependencies = [
 
 [[package]]
 name = "flowie-ui"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "ashpd",
  "dirs",
@@ -1985,6 +1991,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "png 0.18.1",
+ "raw-window-handle",
  "scrollmap",
  "serde",
  "serde_json",
@@ -2005,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "flowie-wasm"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "flowie-core",
  "flowie-doc",
@@ -2715,7 +2722,6 @@ dependencies = [
  "futures",
  "parking_lot",
  "rand 0.9.5",
- "wasm_thread",
  "web-time",
 ]
 
@@ -2776,7 +2782,6 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm_thread",
  "web-sys",
  "web-time",
 ]
@@ -5649,6 +5654,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "self-replace"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "609c5606d9d357b26e4ee1a7a01beac396628d0fa01ebbade2a09cefb88e65af"
+dependencies = [
+ "fastrand",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "self_cell"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7066,18 +7082,6 @@ name = "wasm-bindgen-test-shared"
 version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ab365ce29ba0232367502b2894556ae77a9c214d33dbf453fdba7f586905918"
-
-[[package]]
-name = "wasm_thread"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7516db7f32decdadb1c3b8deb1b7d78b9df7606c5cc2f6241737c2ab3a0258e"
-dependencies = [
- "futures",
- "js-sys",
- "wasm-bindgen",
- "web-sys",
-]
 
 [[package]]
 name = "wayland-backend"

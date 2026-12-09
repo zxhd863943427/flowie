@@ -468,7 +468,17 @@ pub(crate) fn app_menus_for(os: Os) -> Vec<AppMenu> {
         }
     }
 
-    let mut help_items = vec![Item(CommandPalette), Sep, Item(WhatsNew), Item(Tutorial), Item(Feedback), Sep, Item(Privacy), Item(Terms)];
+    let mut help_items = vec![
+        Item(CommandPalette),
+        Sep,
+        Item(WhatsNew),
+        Item(CheckUpdates),
+        Item(Tutorial),
+        Item(Feedback),
+        Sep,
+        Item(Privacy),
+        Item(Terms),
+    ];
     if !app_menu {
         help_items.push(Sep);
         help_items.push(Item(About));

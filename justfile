@@ -50,14 +50,20 @@ bench-core *args:
 bench-app *args:
     cargo bench -p flowie-app --bench super_outline {{ if args == "" { "" } else { "-- " + args } }}
 
+# Run the flowie-doc sync benchmark (two outlines syncing through an in-memory server).
+bench-sync *args:
+    cargo bench -p flowie-doc --bench sync_outline {{ if args == "" { "" } else { "-- " + args } }}
+
 # Run repeated hyperfine Wikipedia benchmarks (fetches public corpora for default paths).
 bench-wiki zh='target/bench-data/public-wiki/wiki-zh.md' en='target/bench-data/public-wiki/wiki-en.md' *args:
     @if [ "{{zh}}" = "target/bench-data/public-wiki/wiki-zh.md" ] && [ "{{en}}" = "target/bench-data/public-wiki/wiki-en.md" ]; then python3 scripts/bench/fetch.py wikipedia; fi
     python3 scripts/bench/wikipedia.py "{{zh}}" "{{en}}" {{args}}
 
 # Run the full release benchmark suite and record a versioned snapshot in docs/dev/benchmarks.json.
+# Arguments pass through quoted, so `--summary-en "…"` may hold spaces.
+[positional-arguments]
 bench-record version='' *args:
-    python3 scripts/bench/record.py {{ if version == "" { "" } else { "--version " + version } }} {{args}}
+    v="$1"; shift; python3 scripts/bench/record.py ${v:+--version "$v"} "$@"
 
 setup-wiki:
     sh scripts/setup-wiki.sh

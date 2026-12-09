@@ -283,6 +283,12 @@ fn attach_browser_listeners(shell: WeakEntity<AppShell>, cx: AsyncApp) {
     inspect.forget();
 }
 
+/// Post the database to the OPFS worker now, rather than once commits pause.
+#[wasm_bindgen]
+pub fn flush_flowie_db() {
+    opfs::flush_db_to_opfs();
+}
+
 #[wasm_bindgen]
 pub fn start_flowie(boot_fonts: js_sys::Array, deferred_fonts: Option<js_sys::Promise>) {
     let initial_fonts = extract_font_buffers(&boot_fonts);

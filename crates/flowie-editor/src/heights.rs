@@ -2,7 +2,6 @@
 //! [`ScrollTarget`], and [`wrap_lines`] from [`scrollmap`], and defines Flowie's [`RowKey`] cache
 //! key. Pure numbers, no UI types, so the arithmetic is tested without GPUI.
 
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use flowie_core::BlockKind;
@@ -18,9 +17,46 @@ pub struct RowKey {
     extra: u64,
 }
 
+/// Hashes row content eight bytes at a time: a row key is built for every row while a large
+/// page's heights are refined, and SipHash over whole paragraphs dominated that. A collision
+/// only reuses another row's height estimate until the row is drawn and measured.
+#[derive(Default)]
+struct ContentHasher(u64);
+
+impl ContentHasher {
+    #[inline]
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
+impl Hasher for ContentHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for word in words {
+            self.add(u64::from_le_bytes(*word));
+        }
+        let mut tail = [0u8; 8];
+        tail[..rest.len()].copy_from_slice(rest);
+        self.add(u64::from_le_bytes(tail) ^ ((rest.len() as u64) << 59));
+    }
+
+    fn write_u8(&mut self, n: u8) {
+        self.add(u64::from(n));
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.add(n as u64);
+    }
+}
+
 impl RowKey {
     pub fn new(text: &str, note: &str, image: &str, image_box: Option<(f32, f32)>, kind: BlockKind, depth: u16, column: f32) -> Self {
-        let mut h = DefaultHasher::new();
+        let mut h = ContentHasher::default();
         text.hash(&mut h);
         note.hash(&mut h);
         image.hash(&mut h);

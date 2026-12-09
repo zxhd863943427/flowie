@@ -427,80 +427,54 @@ impl NodePage {
             }
         }
         self.inline_link_search = None;
-        let scan = {
+        let mut qf = {
             let s = self.lookup_session().read(cx);
             let name = q_raw.trim();
-            Rc::new(RefCell::new(Some(QuickFind::new(&s.ws.tree, &q_raw, 9, &[], !compact_capture && !name.is_empty()))))
+            let mut qf = QuickFind::new(&s.ws.tree, &q_raw, 9, &[], !compact_capture && !name.is_empty());
+            qf.prepare(&s.ws.tree);
+            qf
         };
-        let scan_task = Rc::clone(&scan);
         let node = i.node;
         let start = i.start;
         let q_owned = q_raw.clone();
-        let task = crate::search_work::schedule(cx, move |this, cx| {
-            let still_matches =
-                this.inline.as_ref().is_some_and(|cur| cur.kind == InlineKind::Link && cur.node == node && cur.start == start)
-                    && this.inline_query(cx).as_deref() == Some(q_owned.as_str());
-            if !still_matches {
-                this.inline_link_search = None;
-                return true;
-            }
-            let (cur_lookup_tree_id, cur_lookup_rev, cur_lookup_content_rev) = {
-                let tree = &this.lookup_session().read(cx).ws.tree;
-                (tree.instance_id(), tree.revision(), tree.content_rev())
-            };
-            if cur_lookup_tree_id != lookup_tree_id || cur_lookup_rev != lookup_revision {
-                this.inline_link_search = None;
-                this.ensure_inline_link_search(cx);
-                return true;
-            }
-            let done = {
-                let tree = &this.lookup_session().read(cx).ws.tree;
-                let mut slot = scan_task.borrow_mut();
-                let Some(qf) = slot.as_mut() else { return true };
-                crate::search_work::run_slice(|n| qf.advance(tree, n))
-            };
-            if !done {
-                return false;
-            }
-            let Some(qf) = scan_task.borrow_mut().take() else { return true };
-            let (hits, has_exact_label) = qf.finish();
-            let allow_new_page = !this.compact_capture;
-            let exclude = this.reference_session.is_none().then_some(node);
-            let entries: Rc<[InlineEntry]> = {
-                let s = this.lookup_session().read(cx);
-                build_link_entries(s, exclude, &q_owned, hits, has_exact_label, allow_new_page).into()
-            };
-            let (cur_tree_id, cur_content_rev) = {
-                let tree = &this.session.read(cx).ws.tree;
-                (tree.instance_id(), tree.content_rev())
-            };
-            let key = InlineKey {
-                tree_id: cur_tree_id,
-                content_rev: cur_content_rev,
-                lookup_tree_id,
-                lookup_content_rev: cur_lookup_content_rev,
-                compact_capture: this.compact_capture,
-                templates: Vec::new(),
-                kind: InlineKind::Link,
-                node,
-                start,
-                query: q_owned.clone(),
-            };
-            {
-                let mut cache = this.inline_cache.borrow_mut();
-                cache.computes += 1;
-                cache.memo = Some((key, Rc::clone(&entries)));
-            }
-            this.inline_entries_len = entries.len();
-            if let Some(cur) = this.inline.as_mut() {
-                if cur.selected >= entries.len() {
-                    cur.selected = 0;
+        let (scan, task) = if qf.is_detached() {
+            // The prepared corpus is all it reads, so scan it off the main thread.
+            let found = cx.background_executor().spawn(async move {
+                qf.advance_detached(usize::MAX);
+                qf.finish()
+            });
+            let task = cx.spawn(async move |this, cx| {
+                let found = found.await;
+                this.update(cx, |this, cx| {
+                    if this.inline_link_search_current(node, start, &q_owned, lookup_tree_id, lookup_revision, cx) {
+                        this.land_inline_link_search(node, start, q_owned, lookup_tree_id, found, cx);
+                    }
+                })
+                .ok();
+            });
+            (Rc::new(RefCell::new(None)), task)
+        } else {
+            let scan = Rc::new(RefCell::new(Some(qf)));
+            let scan_task = Rc::clone(&scan);
+            let task = crate::search_work::schedule(cx, move |this, cx| {
+                if !this.inline_link_search_current(node, start, &q_owned, lookup_tree_id, lookup_revision, cx) {
+                    return true;
                 }
-            }
-            this.inline_link_search = None;
-            cx.notify();
-            true
-        });
+                let done = {
+                    let tree = &this.lookup_session().read(cx).ws.tree;
+                    let mut slot = scan_task.borrow_mut();
+                    let Some(qf) = slot.as_mut() else { return true };
+                    crate::search_work::run_slice(|n| qf.advance(tree, n))
+                };
+                if !done {
+                    return false;
+                }
+                let Some(qf) = scan_task.borrow_mut().take() else { return true };
+                this.land_inline_link_search(node, start, q_owned.clone(), lookup_tree_id, qf.finish(), cx);
+                true
+            });
+            (scan, task)
+        };
         self.inline_link_search = Some(InlineLinkSearch {
             tree_id: lookup_tree_id,
             revision: lookup_revision,
@@ -510,6 +484,80 @@ impl NodePage {
             scan,
             _task: task,
         });
+    }
+
+    /// Whether the `[[` search started for `query` at `node`/`start` on that revision of the
+    /// lookup outline still applies. One that doesn't is dropped, or started again when only
+    /// the outline changed.
+    fn inline_link_search_current(
+        &mut self,
+        node: NodeId,
+        start: usize,
+        query: &str,
+        lookup_tree_id: u64,
+        lookup_revision: u64,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let still_matches = self.inline.as_ref().is_some_and(|cur| cur.kind == InlineKind::Link && cur.node == node && cur.start == start)
+            && self.inline_query(cx).as_deref() == Some(query);
+        if !still_matches {
+            self.inline_link_search = None;
+            return false;
+        }
+        let tree = &self.lookup_session().read(cx).ws.tree;
+        if tree.instance_id() != lookup_tree_id || tree.revision() != lookup_revision {
+            self.inline_link_search = None;
+            self.ensure_inline_link_search(cx);
+            return false;
+        }
+        true
+    }
+
+    /// Show a finished `[[` search's results.
+    fn land_inline_link_search(
+        &mut self,
+        node: NodeId,
+        start: usize,
+        query: String,
+        lookup_tree_id: u64,
+        (hits, has_exact_label): (Vec<NodeId>, bool),
+        cx: &mut Context<Self>,
+    ) {
+        let allow_new_page = !self.compact_capture;
+        let exclude = self.reference_session.is_none().then_some(node);
+        let (entries, lookup_content_rev): (Rc<[InlineEntry]>, u64) = {
+            let s = self.lookup_session().read(cx);
+            (build_link_entries(s, exclude, &query, hits, has_exact_label, allow_new_page).into(), s.ws.tree.content_rev())
+        };
+        let (tree_id, content_rev) = {
+            let tree = &self.session.read(cx).ws.tree;
+            (tree.instance_id(), tree.content_rev())
+        };
+        let key = InlineKey {
+            tree_id,
+            content_rev,
+            lookup_tree_id,
+            lookup_content_rev,
+            compact_capture: self.compact_capture,
+            templates: Vec::new(),
+            kind: InlineKind::Link,
+            node,
+            start,
+            query,
+        };
+        {
+            let mut cache = self.inline_cache.borrow_mut();
+            cache.computes += 1;
+            cache.memo = Some((key, Rc::clone(&entries)));
+        }
+        self.inline_entries_len = entries.len();
+        if let Some(cur) = self.inline.as_mut() {
+            if cur.selected >= entries.len() {
+                cur.selected = 0;
+            }
+        }
+        self.inline_link_search = None;
+        cx.notify();
     }
 
     fn finish_inline_link_search_now(&mut self, cx: &App) {

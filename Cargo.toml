@@ -4,7 +4,7 @@ members = ["crates/flowie-core", "crates/flowie-doc", "crates/flowie-sync", "cra
 exclude = ["third_party/gpui-pre-macos", "third_party/gpui-pre-web"]
 
 [workspace.package]
-version = "1.2.1"
+version = "1.2.2"
 edition = "2021"
 publish = false
 license = "GPL-3.0-or-later"

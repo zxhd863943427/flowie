@@ -301,6 +301,19 @@ impl PaletteModal {
         }
         self.entries.clear();
         let revision = tree.revision();
+        scan.prepare(tree);
+        if scan.is_detached() {
+            // The prepared corpus is all it reads, so scan it off the main thread.
+            let found = cx.background_executor().spawn(async move {
+                scan.advance_detached(usize::MAX);
+                scan.finish()
+            });
+            self.search_task = Some(cx.spawn(async move |this, cx| {
+                let (hits, exists) = found.await;
+                this.update(cx, |this, cx| this.land_search(revision, &q, hits, exists, cx)).ok();
+            }));
+            return;
+        }
         let mut pending = Some(scan);
         self.search_task = Some(search_work::schedule(cx, move |this, cx| {
             let tree = &this.session.read(cx).ws.tree;
@@ -317,14 +330,27 @@ impl PaletteModal {
                 return false;
             }
             let (hits, exists) = pending.take().unwrap().finish();
-            this.search_task = None;
-            this.build_entries(&q, hits, exists, cx);
-            if std::mem::take(&mut this.confirm_when_ready) {
-                this.confirm(cx);
-            }
-            cx.notify();
+            this.land_search(revision, &q, hits, exists, cx);
             true
         }));
+    }
+
+    /// Show a finished search's results, or search again if the outline changed meanwhile.
+    fn land_search(&mut self, revision: u64, q: &str, hits: Vec<NodeId>, exists: bool, cx: &mut Context<Self>) {
+        self.search_task = None;
+        if self.session.read(cx).ws.tree.revision() != revision {
+            let confirm = self.confirm_when_ready;
+            self.refresh(cx);
+            if confirm {
+                self.confirm(cx);
+            }
+            return;
+        }
+        self.build_entries(q, hits, exists, cx);
+        if std::mem::take(&mut self.confirm_when_ready) {
+            self.confirm(cx);
+        }
+        cx.notify();
     }
 
     fn build_entries(&mut self, q: &str, hits: Vec<NodeId>, label_exists: bool, cx: &App) {

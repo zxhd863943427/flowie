@@ -5,14 +5,7 @@ on:
     paths:
       - 'Dockerfile'
       - '.dockerignore'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
       - 'crates/flowie-server/**'
-      - 'crates/flowie-sync/**'
-      - 'crates/flowie-core/**'
-      - 'crates/midrank/**'
-      - 'crates/outlinemd/**'
-      - 'crates/treeloom/**'
       - '.github/workflows/docker.yml'
   push:
     branches: [main]
@@ -52,13 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: linux/amd64
-            slug: amd64
-            runner: ubuntu-latest
-          - platform: linux/arm64
-            slug: arm64
-            runner: ubuntu-24.04-arm
+        include: ${{ fromJson(github.event_name == 'pull_request' && '[{"platform":"linux/amd64","slug":"amd64","runner":"ubuntu-latest"}]' || '[{"platform":"linux/amd64","slug":"amd64","runner":"ubuntu-latest"},{"platform":"linux/arm64","slug":"arm64","runner":"ubuntu-24.04-arm"}]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -126,7 +113,7 @@ jobs:
 
       - name: Upload digest
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-${{ matrix.slug }}
           path: /tmp/digests/*

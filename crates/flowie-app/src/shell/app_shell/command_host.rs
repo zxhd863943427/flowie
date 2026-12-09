@@ -349,6 +349,18 @@ impl CommandHost for AppShell {
         platform::host(cx).open_url(url, cx);
     }
 
+    fn check_for_updates(&mut self, _window: &mut Window, cx: &mut App) {
+        if !platform::host(cx).capabilities().supports_updates() {
+            return;
+        }
+        if let Some(release) = self.updater.read(cx).banner_release(cx).cloned() {
+            self.pending_ops.push(super::PendingWindowOp::OpenUpdateDialog(release));
+            return;
+        }
+        self.manual_update_check = true;
+        self.updater.update(cx, |u, cx| u.check(true, crate::pages::whats_new::running_version(), cx));
+    }
+
     fn quit(&mut self, window: &mut Window, cx: &mut App) {
         if self.request_quit(window, cx) {
             if platform::host(cx).capabilities().os == platform::Os::Mac {

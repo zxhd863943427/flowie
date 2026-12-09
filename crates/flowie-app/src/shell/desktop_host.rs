@@ -2,7 +2,7 @@
 //! Owns the window lifecycle, single-instance lock, desktop system tray, URL opening, and shutdown flush.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -278,6 +278,7 @@ impl CaptureWindowHost {
         let subs_slot = Rc::clone(&self.panel_subs);
 
         let _ = handle.update(cx, |panel, window, cx| {
+            desktop::window_frame::hide_popup_border(window);
             let entity = cx.entity();
             let sub_ev = cx.subscribe(&entity, move |_, _, ev: &QuickCaptureEvent, cx| {
                 cap_for_events.handle_panel_event(ev.clone(), cx);
@@ -443,15 +444,13 @@ enum CliAction {
 }
 
 fn parse_cli_args(args: &[String]) -> Result<CliAction, String> {
-    if let Some(first) = args.get(1).map(String::as_str) {
-        match first {
-            "mcp" => return Ok(CliAction::Mcp),
-            #[cfg(feature = "debug-api")]
-            "shot" => return Ok(CliAction::Shot(args[2..].to_vec())),
-            #[cfg(feature = "debug-api")]
-            "bench-ui" => return Ok(CliAction::BenchUi(args[2..].to_vec())),
-            _ => {}
-        }
+    match args.get(1).map(String::as_str) {
+        Some("mcp") => return Ok(CliAction::Mcp),
+        #[cfg(feature = "debug-api")]
+        Some("shot") => return Ok(CliAction::Shot(args[2..].to_vec())),
+        #[cfg(feature = "debug-api")]
+        Some("bench-ui") => return Ok(CliAction::BenchUi(args[2..].to_vec())),
+        _ => {}
     }
 
     let mut opts = LaunchOptions::default();
@@ -569,43 +568,42 @@ pub fn run_desktop() {
     };
 
     let (save_err_tx, save_err_rx) = futures::channel::mpsc::unbounded::<Option<String>>();
-    let mut load_error = None;
     let err_tx = save_err_tx.clone();
-    let (ws, db_path, meta) = match stress {
-        Some(n) => (Workspace::new(stress_tree(n)), None, Vec::new()),
+    // Read the outline on its own thread while the app, its fonts and the platform start up;
+    // the window waits for it only when it needs the outline.
+    let opening = match stress {
+        Some(n) => Opening::Ready(Workspace::new(stress_tree(n))),
         None => {
             let path = data_path();
-            let opened = Workspace::open(&path, ImageDir::beside(&path), move |status| {
-                let _ = err_tx.unbounded_send(status);
-            });
-            match opened {
-                Ok((ws, meta)) => (ws, Some(path), meta),
-                Err(e) => {
-                    eprintln!("flowie: could not load {}: {e}", path.display());
-                    load_error = Some(e);
-                    (Workspace::new(Tree::new()), None, Vec::new())
-                }
-            }
+            let reading = path.clone();
+            let thread = std::thread::Builder::new()
+                .name("flowie-open".into())
+                .spawn(move || {
+                    Workspace::open(&reading, ImageDir::beside(&reading), move |status| {
+                        let _ = err_tx.unbounded_send(status);
+                    })
+                })
+                .expect("start the thread that opens the outline");
+            Opening::Reading(path, thread)
         }
     };
-    let n = ws.tree.len();
 
     let host_platform = platform::create_host();
-    let config_path = host_platform.config_path(db_path.as_deref());
+    // The outline's own settings, as long as it opens.
+    let config_path = host_platform.config_path(opening.path());
     let config = FileService::load_config_sync(&config_path);
     i18n::set(&config.language);
 
-    let load_error =
-        load_error.map(|e| if e.is_too_new() { t!("outline.db_too_new").to_string() } else { t!("outline.load_error", error = e) });
-    let listener = listener.filter(|_| db_path.is_some());
-
     #[cfg(feature = "debug-api")]
     if opts.headless || std::env::var_os("FLOWIE_HEADLESS").is_some_and(|v| v != "0" && !v.is_empty()) {
+        let opened = opening.join(&host_platform, config_path, config);
+        let listener = listener.filter(|_| opened.db_path.is_some());
+        let Opened { ws, db_path, meta, config_path, config, load_error } = opened;
         crate::debug_api::run_headless(ws, db_path, meta, config_path, config, load_error, save_err_tx, save_err_rx, listener);
         return;
     }
 
-    if stress.is_some() {
+    if let Opening::Ready(ws) = &opening {
         let t = Instant::now();
         let rows = flowie_core::flatten(&ws.tree, ROOT, &Default::default());
         let flat = t.elapsed();
@@ -621,7 +619,6 @@ pub fn run_desktop() {
             search.as_secs_f64() * 1e3
         );
     }
-    let loaded_at = t0.elapsed();
 
     let has_initial_open_path = open_path.is_some();
     let (open_tx, mut open_rx) = futures::channel::mpsc::unbounded::<PathBuf>();
@@ -680,6 +677,10 @@ pub fn run_desktop() {
         platform::set_global_hotkey_error(initial_hk_err, cx);
         let mac_keep_alive = platform::OS == Os::Mac && global_hotkey.borrow().current_shortcut().is_some();
 
+        let Opened { ws, db_path, meta, config_path, config, load_error } = opening.join(&host_platform, config_path, config);
+        let n = ws.tree.len();
+        let loaded_at = t0.elapsed();
+        let listener = listener.filter(|_| db_path.is_some());
         let shell =
             cx.new(|cx| AppShell::new(ws, db_path, meta, config_path, config, load_error, Some(save_err_tx), save_err_rx, background, cx));
         let host = WindowHost { shell: shell.clone(), window: Rc::new(RefCell::new(None)), default_size: window_size, min_size };
@@ -821,11 +822,60 @@ pub fn run_desktop() {
         .detach();
 
         eprintln!(
-            "flowie: {n} nodes loaded in {:.1} ms, window at {:.1} ms",
+            "flowie: {n} nodes ready at {:.1} ms, window at {:.1} ms",
             loaded_at.as_secs_f64() * 1e3,
             t0.elapsed().as_secs_f64() * 1e3
         );
     });
+}
+
+/// The outline the window opens: being read on its own thread, or built in memory.
+enum Opening {
+    Reading(PathBuf, std::thread::JoinHandle<Result<(Workspace, Vec<(String, String)>), flowie_core::store::OpenError>>),
+    Ready(Workspace),
+}
+
+/// What [`Opening::join`] gives the shell.
+struct Opened {
+    ws: Workspace,
+    db_path: Option<PathBuf>,
+    meta: Vec<(String, String)>,
+    config_path: PathBuf,
+    config: crate::config::AppConfig,
+    load_error: Option<String>,
+}
+
+impl Opening {
+    /// The database it reads, if any.
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Opening::Reading(path, _) => Some(path),
+            Opening::Ready(_) => None,
+        }
+    }
+
+    /// Wait for the outline. One that fails to open leaves an empty outline, and settings
+    /// read from where they are kept without a database.
+    fn join(self, host: &Rc<dyn platform::PlatformHost>, config_path: PathBuf, config: crate::config::AppConfig) -> Opened {
+        let (path, opened) = match self {
+            Opening::Ready(ws) => return Opened { ws, db_path: None, meta: Vec::new(), config_path, config, load_error: None },
+            Opening::Reading(path, thread) => {
+                let opened = thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                (path, opened)
+            }
+        };
+        match opened {
+            Ok((ws, meta)) => Opened { ws, db_path: Some(path), meta, config_path, config, load_error: None },
+            Err(e) => {
+                eprintln!("flowie: could not load {}: {e}", path.display());
+                let load_error =
+                    Some(if e.is_too_new() { t!("outline.db_too_new").to_string() } else { t!("outline.load_error", error = e) });
+                let config_path = host.config_path(None);
+                let config = FileService::load_config_sync(&config_path);
+                Opened { ws: Workspace::new(Tree::new()), db_path: None, meta: Vec::new(), config_path, config, load_error }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

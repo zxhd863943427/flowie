@@ -32,7 +32,6 @@ sys-locale = "0.3"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["font-kit", "wayland", "x11", "windows-manifest"] }
 flowie-core = { path = "../flowie-core", default-features = false, features = ["store", "writer-thread"] }
 flowie-doc = { path = "../flowie-doc", default-features = false, features = ["native"] }
 dirs = "5"
@@ -82,17 +81,20 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 png = "0.18"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui = { workspace = true, features = ["wayland", "x11"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
 x11rb = { version = "0.13.1", default-features = false, features = ["xkb"] }
 xkeysym = "0.2.1"
 
 [target.'cfg(windows)'.dependencies]
+gpui = { workspace = true, features = ["windows-manifest"] }
 windows-version = "0.1"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # `#[gpui::test]` / `TestAppContext` for component tests (no window server needed).
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

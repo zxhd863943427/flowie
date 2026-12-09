@@ -25,3 +25,39 @@ export function registerServiceWorker(): void {
   window.addEventListener("focus", check);
   setInterval(check, HOUR / 6);
 }
+
+export async function applyWebUpdate(): Promise<void> {
+  try {
+    await globalThis.__flowieFlush?.();
+  } catch {
+    // Best-effort OPFS flush before reload.
+  }
+
+  if ("serviceWorker" in navigator) {
+    try {
+      const reg = registration ?? (await navigator.serviceWorker.getRegistration());
+      if (reg) {
+        await reg.update().catch(() => {});
+        const waiting = reg.waiting;
+        if (waiting) {
+          await new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (!done) {
+                done = true;
+                resolve();
+              }
+            };
+            navigator.serviceWorker.addEventListener("controllerchange", finish, { once: true });
+            waiting.postMessage({ type: "skip-waiting" });
+            setTimeout(finish, 1500);
+          });
+        }
+      }
+    } catch {
+      // Proceed with reload even if SW registration isn't active.
+    }
+  }
+
+  window.location.reload();
+}

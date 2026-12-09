@@ -11,7 +11,7 @@ let project = Project(
             // Like the desktop: the version is the workspace's in Cargo.toml and the build number
             // the git commit count. Archive scripts set both when packaging; these are
             // what Simulator builds show.
-            "MARKETING_VERSION": "1.2.1",
+            "MARKETING_VERSION": "1.2.2",
             "CURRENT_PROJECT_VERSION": "1",
             "FLOWIE_FILING_NUMBER": "",
             "FLOWIE_FILING_URL": "",

@@ -22,6 +22,11 @@ const CHUNK_TARGET: usize = 256;
 const CHUNK_MAX: usize = 512;
 const MAX_FAST_HINT_SPAN: usize = 64;
 const MAX_INCREMENTAL_SEARCH_SUBTREE: usize = 2048;
+/// Most changes one edit can list and still splice the page's rows rather than read them again.
+pub(super) const MAX_SPLICED_CHANGES: usize = 4096;
+/// Most separate row splices one edit makes (each moves the rows after it) before reading the
+/// page again is cheaper.
+const MAX_SPLICES: usize = 32;
 
 struct PosIndex {
     map: NodeIdMap<(u32, u16)>,
@@ -735,6 +740,10 @@ impl NodePage {
     }
 
     fn refresh_with(&mut self, animate: bool, mut reset_list: bool, cx: &mut App) {
+        #[cfg(test)]
+        {
+            self.full_refreshes += 1;
+        }
         self.search_task = None;
         let zoom_missing = {
             let s = self.session.read(cx);
@@ -774,7 +783,13 @@ impl NodePage {
     /// Update `self.rows` incrementally for local structural edits when a search filter is active,
     /// avoiding a synchronous full-outline rescan on the UI thread while keeping newly created or
     /// edited bullets visible.
-    pub(super) fn try_incremental_search_refresh(&mut self, changes: &[Change], cx: &mut App) -> bool {
+    /// `texts` are rows whose content changed (or that a fold in the results opened or
+    /// closed), matched again with what is below them. `keep_edited` keeps rows the user just
+    /// created or edited showing even when they don't match; edits from elsewhere don't.
+    pub(super) fn try_incremental_search_refresh(&mut self, changes: &[Change], texts: &[NodeId], keep_edited: bool, cx: &mut App) -> bool {
+        if changes.len() + texts.len() > 256 {
+            return false;
+        }
         let opts = self.view_options(cx);
         let Some(query) = opts.query else { return false };
         let hide_completed = opts.hide_completed;
@@ -785,10 +800,18 @@ impl NodePage {
             if self.zoom.is_virtual() || !tree.contains(self.zoom) || tree.node(self.zoom).mirror != ROOT {
                 return false;
             }
-            if changes.is_empty() || changes.iter().all(|c| matches!(c.edit, TreeEdit::Fold { .. })) {
+            if texts.is_empty() && changes.iter().all(|c| matches!(c.edit, TreeEdit::Fold { .. })) {
                 return true;
             }
             let mut affected: Vec<NodeId> = Vec::new();
+            for &id in texts {
+                if id.is_virtual() || tree.record(id).is_some_and(|n| n.mirror != ROOT) {
+                    return false;
+                }
+                if !affected.contains(&id) {
+                    affected.push(id);
+                }
+            }
             let mut created_in_tx: NodeIdSet = NodeIdSet::default();
             let mut sticky: NodeIdSet = self.search_sticky_nodes.clone();
             for c in changes {
@@ -802,7 +825,7 @@ impl NodePage {
                             return false;
                         }
                         created_in_tx.insert(c.id);
-                        if tree.contains(c.id) && tree.is_ancestor(self.zoom, c.id) {
+                        if keep_edited && tree.contains(c.id) && tree.is_ancestor(self.zoom, c.id) {
                             sticky.insert(c.id);
                         }
                         if !affected.contains(&c.id) {
@@ -821,7 +844,8 @@ impl NodePage {
                         if matches!(patch.after.field(), Field::Mirror) || tree.record(c.id).is_some_and(|n| n.mirror != ROOT) {
                             return false;
                         }
-                        if matches!(patch.after.field(), Field::Text | Field::Note | Field::Position | Field::Kind)
+                        if keep_edited
+                            && matches!(patch.after.field(), Field::Text | Field::Note | Field::Position | Field::Kind)
                             && tree.contains(c.id)
                             && tree.is_ancestor(self.zoom, c.id)
                         {
@@ -1011,8 +1035,28 @@ impl NodePage {
         true
     }
 
+    /// Match `ids` (rows whose content changed, or that a fold in the results opened or
+    /// closed) against the search again with what is below them, or read the results again.
+    pub(super) fn refresh_search_rows(&mut self, ids: &[NodeId], animate: bool, cx: &mut gpui::Context<Self>) {
+        if self.search_task.is_some() || !self.try_incremental_search_refresh(&[], ids, false, cx) {
+            self.refilter(animate, cx);
+        }
+    }
+
+    /// Read the page again: search results across idle slices on a large outline, keeping
+    /// the list where it is, instead of one synchronous scan.
+    pub(super) fn refilter(&mut self, animate: bool, cx: &mut gpui::Context<Self>) {
+        if !self.query.is_empty() && self.session.read(cx).ws.tree.len() >= crate::search_work::LARGE_OUTLINE {
+            self.filter_rows_keeping(false, cx);
+        } else {
+            self.refresh(animate, cx);
+        }
+    }
+
     /// Incrementally splice `self.rows` and `self.display` for local structural or fold edits in
-    /// unfiltered, mirror-free outlines, avoiding O(N) `flatten_mapped` + `changed_ranges`.
+    /// unfiltered pages showing no mirror rows, avoiding O(N) `flatten_mapped` + `changed_ranges`.
+    /// A mirror elsewhere in the outline (the tutorial has one) doesn't matter: only one that
+    /// rows the edit brings in could show.
     pub(super) fn try_incremental_outline_refresh(&mut self, changes: &[Change], animate: bool, cx: &mut App) -> bool {
         if !self.query.is_empty()
             || self.search_task.is_some()
@@ -1025,7 +1069,7 @@ impl NodePage {
         if changes.is_empty() {
             return true;
         }
-        if changes.len() > 32 {
+        if changes.len() > MAX_SPLICED_CHANGES {
             return false;
         }
 
@@ -1039,14 +1083,16 @@ impl NodePage {
             let s = self.session.read(cx);
             let tree = &s.ws.tree;
             let hide_completed = s.hide_completed;
-            if !tree.contains(self.zoom) || tree.node(self.zoom).mirror != ROOT || tree.has_mirrors() {
+            if !tree.contains(self.zoom) || tree.node(self.zoom).mirror != ROOT || changes.iter().any(|c| tree.has_mirror_within(c.id)) {
                 return false;
             }
 
             let mut old_positions: NodeIdMap<(NodeId, String)> = NodeIdMap::default();
             let mut created_in_tx: NodeIdSet = NodeIdSet::default();
             let mut fold_ids: Vec<NodeId> = Vec::new();
+            let mut fold_seen: NodeIdSet = NodeIdSet::default();
             let mut structural_ids: Vec<NodeId> = Vec::new();
+            let mut structural_seen: NodeIdSet = NodeIdSet::default();
             let mut removed_ghosts: Vec<flowie_core::Node> = Vec::new();
 
             for c in changes {
@@ -1058,7 +1104,7 @@ impl NodePage {
                         if tree.record(c.id).is_some_and(|n| n.mirror != ROOT) {
                             return false;
                         }
-                        if !fold_ids.contains(&c.id) {
+                        if fold_seen.insert(c.id) {
                             fold_ids.push(c.id);
                         }
                     }
@@ -1067,7 +1113,7 @@ impl NodePage {
                             return false;
                         }
                         created_in_tx.insert(c.id);
-                        if !structural_ids.contains(&c.id) {
+                        if structural_seen.insert(c.id) {
                             structural_ids.push(c.id);
                         }
                     }
@@ -1081,7 +1127,7 @@ impl NodePage {
                         if animate && !tree.contains(c.id) {
                             removed_ghosts.push((**old_node).clone());
                         }
-                        if !structural_ids.contains(&c.id) {
+                        if structural_seen.insert(c.id) {
                             structural_ids.push(c.id);
                         }
                     }
@@ -1099,22 +1145,22 @@ impl NodePage {
                                         return false;
                                     }
                                 }
-                                if !structural_ids.contains(&c.id) {
+                                if structural_seen.insert(c.id) {
                                     structural_ids.push(c.id);
                                 }
                             }
                             Field::Deleted => {
-                                if !structural_ids.contains(&c.id) {
+                                if structural_seen.insert(c.id) {
                                     structural_ids.push(c.id);
                                 }
                             }
                             Field::Completed if hide_completed => {
-                                if !structural_ids.contains(&c.id) {
+                                if structural_seen.insert(c.id) {
                                     structural_ids.push(c.id);
                                 }
                             }
                             Field::Collapsed => {
-                                if !fold_ids.contains(&c.id) {
+                                if fold_seen.insert(c.id) {
                                     fold_ids.push(c.id);
                                 }
                             }
@@ -1172,7 +1218,7 @@ impl NodePage {
                 // General local structural edit (create, delete/trash, move_up/down, indent/outdent, drop, structural undo).
                 let mut affected = structural_ids;
                 for id in fold_ids {
-                    if !affected.contains(&id) {
+                    if structural_seen.insert(id) {
                         affected.push(id);
                     }
                 }
@@ -1222,7 +1268,7 @@ impl NodePage {
                     total_removed += r.len();
                     merged_removes.push(r);
                 }
-                if total_removed > LAZY_DISPLAY_POS_THRESHOLD {
+                if total_removed > LAZY_DISPLAY_POS_THRESHOLD || merged_removes.len() > MAX_SPLICES {
                     return false;
                 }
 
@@ -1339,16 +1385,29 @@ impl NodePage {
                 for span in remove_spans.into_iter().rev() {
                     self.apply_local_row_splice(span, Vec::new(), rem_animate, cx);
                 }
-                for (chain, sub_rows) in insertions {
-                    let pos = {
-                        let tree = &self.session.read(cx).ws.tree;
-                        find_insert_pos_excluding(&self.rows, &(0..0), tree, &chain)
-                    };
-                    let Some(pos) = pos else {
-                        self.refresh(animate, cx);
-                        return true;
-                    };
-                    self.apply_local_row_splice(pos..pos, sub_rows, animate, cx);
+                // Subtrees that land before the same row (pasted or moved siblings) go in as
+                // one splice, last first so the earlier positions stay put.
+                let positions: Option<Vec<usize>> = {
+                    let tree = &self.session.read(cx).ws.tree;
+                    insertions.iter().map(|(chain, _)| find_insert_pos_excluding(&self.rows, &(0..0), tree, chain)).collect()
+                };
+                let Some(positions) = positions.filter(|p| p.is_sorted()) else {
+                    self.refresh(animate, cx);
+                    return true;
+                };
+                let mut groups: Vec<(usize, Vec<Row>)> = Vec::new();
+                for ((_, sub_rows), pos) in insertions.into_iter().zip(positions) {
+                    match groups.last_mut() {
+                        Some((at, rows)) if *at == pos => rows.extend(sub_rows),
+                        _ => groups.push((pos, sub_rows)),
+                    }
+                }
+                if groups.len() > MAX_SPLICES {
+                    self.refresh(animate, cx);
+                    return true;
+                }
+                for (pos, rows) in groups.into_iter().rev() {
+                    self.apply_local_row_splice(pos..pos, rows, animate, cx);
                 }
             }
         }
@@ -1676,6 +1735,7 @@ impl NodePage {
             || !self.leaving_indices.is_empty()
             || self.wheel.running()
             || self.follow_edit > 0
+            || self.follow_row.is_some()
     }
 
     pub fn row_index(&self, id: NodeId) -> Option<usize> {
@@ -1730,6 +1790,55 @@ impl NodePage {
         if let Some(ix) = ix {
             self.reveal_list_item(ix);
         }
+    }
+
+    /// Brings a row the page didn't put there itself (an agent's edit) into view. The list
+    /// counts rows it hasn't drawn as next to no height, so revealing one far below the drawn
+    /// rows lands short of it; the height map knows every row, but only after the next frame
+    /// has synced it with the rows. So the reveal is retried by the map for a few frames.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    pub(crate) fn reveal_followed(&mut self, id: NodeId) {
+        self.follow_edit = 0;
+        self.heights.note_scroll();
+        self.reveal(id);
+        self.follow_row = Some((id, 8));
+    }
+
+    pub fn follow_row_frame(&mut self) {
+        let Some((id, left)) = self.follow_row else { return };
+        let Some(ix) = self.list_item(id) else {
+            self.follow_row = None;
+            return;
+        };
+        if self.row_fully_on_screen(id) {
+            self.follow_row = None;
+            return;
+        }
+        if !self.reveal_list_item_by_map(ix) {
+            self.reveal_list_item(ix);
+        }
+        self.follow_row = (left > 1).then_some((id, left - 1));
+    }
+
+    /// Scrolls the least that shows item `ix` by the height map; false while the map is out
+    /// of date (it's synced at the start of each frame).
+    fn reveal_list_item_by_map(&self, ix: usize) -> bool {
+        let Some(top) = self.heights.scroll_top(&self.list, self.zoom) else { return false };
+        let Some((row_top, row_h)) = self.heights.item_span(ix) else { return false };
+        let view = super::heights::Heights::viewport_height(&self.list);
+        if view <= 0. {
+            return false;
+        }
+        let goal = if row_top < top || row_h >= view {
+            row_top
+        } else if row_top + row_h > top + view {
+            row_top + row_h - view
+        } else {
+            return true;
+        };
+        let moved = self.heights.scroll_to_px(&self.list, goal);
+        self.sync_scroll_top_row();
+        moved
     }
 
     pub fn reveal_edit(&self) {

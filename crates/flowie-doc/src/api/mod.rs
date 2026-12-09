@@ -11,6 +11,7 @@ use flowie_core::images::ImageDir;
 use flowie_core::search::Query;
 use flowie_core::{flatten_mapped, journal, markup, Caret, NodeId, Row, Tree, ViewOptions, ROOT};
 
+use crate::numbering::Numbering;
 use crate::{find, utf16, Outcome, Workspace};
 
 mod batch;
@@ -140,7 +141,12 @@ impl Outline {
         let root = self.page_root(root)?;
         let query = query.filter(|q| !q.trim().is_empty()).map(|q| self.parse_query(q));
         let hide_completed = self.hide_completed;
-        Ok(self.page_rows(root, query).into_iter().filter_map(|row| rows::row_view(&self.ws, row.id, row.depth, hide_completed)).collect())
+        let mut numbering = Numbering::default();
+        Ok(self
+            .page_rows(root, query)
+            .into_iter()
+            .filter_map(|row| rows::row_view(&self.ws, &mut numbering, row.id, row.depth, hide_completed))
+            .collect())
     }
 
     /// [`page`](Self::page) as one byte buffer, which Swift reads into rows far faster than
@@ -172,6 +178,7 @@ impl Outline {
         let root = self.page_root(root)?;
         // Rows inside a mirror (virtual ids) are found on the page.
         let mut page: Option<Vec<Row>> = None;
+        let mut numbering = Numbering::default();
         let mut out = Vec::new();
         for id in ids {
             let Ok(id) = id.parse::<NodeId>() else { continue };
@@ -184,7 +191,7 @@ impl Outline {
                     page.as_ref().and_then(|rows| rows.iter().find(|row| row.id == id)).map(|row| row.depth)
                 }
             };
-            if let Some(row) = depth.and_then(|depth| rows::row_view(&self.ws, id, depth, self.hide_completed)) {
+            if let Some(row) = depth.and_then(|depth| rows::row_view(&self.ws, &mut numbering, id, depth, self.hide_completed)) {
                 out.push(row);
             }
         }

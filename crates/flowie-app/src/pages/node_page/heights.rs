@@ -97,7 +97,8 @@ pub struct Heights {
     pub(super) bounds_stale: bool,
     zoom: Option<(NodeId, bool)>,
     pub(super) edges: (Option<f64>, Option<f64>),
-    glyphs: HashMap<(char, u32, bool, &'static str), f32>,
+    /// Advance widths per font (size, bold, family), resolved once per font.
+    glyphs: HashMap<(u32, bool, &'static str), GlyphTable>,
     pub(super) column: f32,
     line_spacing: LineSpacing,
     typography: Option<(ContentMetrics, Fonts)>,
@@ -321,20 +322,61 @@ impl Heights {
     }
 
     fn count_lines(&mut self, text: &str, width: f32, size: f32, bold: bool, family: &'static str, window: &Window) -> usize {
-        let mut font = window.text_style().font();
-        if bold {
-            font.weight = gpui::FontWeight::BOLD;
-        }
-        font.family = family.into();
         let system = window.text_system();
-        let font_id = system.resolve_font(&font);
-        let glyphs = &mut self.glyphs;
         let size_key = (size * 4.).round() as u32;
-        wrap_lines(text, width, |ch| {
-            *glyphs
-                .entry((ch, size_key, bold, family))
-                .or_insert_with(|| system.advance(font_id, px(size), ch).map_or(size * 0.5, |advance| f32::from(advance.width)))
-        })
+        let table = self.glyphs.entry((size_key, bold, family)).or_insert_with(|| {
+            let mut font = window.text_style().font();
+            if bold {
+                font.weight = gpui::FontWeight::BOLD;
+            }
+            font.family = family.into();
+            GlyphTable { font: system.resolve_font(&font), ascii: [f32::NAN; 128], other: HashMap::default() }
+        });
+        wrap_lines(text, width, |ch| table.advance(system, size, ch))
+    }
+}
+
+/// One font's advance widths. Counting a row's lines looks up every character: keying one
+/// map by (char, size, weight, family) hashed the family name per character.
+struct GlyphTable {
+    font: gpui::FontId,
+    ascii: [f32; 128],
+    other: HashMap<char, f32, std::hash::BuildHasherDefault<CharHasher>>,
+}
+
+impl GlyphTable {
+    fn advance(&mut self, system: &gpui::WindowTextSystem, size: f32, ch: char) -> f32 {
+        let font = self.font;
+        let measure = || system.advance(font, px(size), ch).map_or(size * 0.5, |advance| f32::from(advance.width));
+        match self.ascii.get_mut(ch as usize) {
+            Some(w) => {
+                if w.is_nan() {
+                    *w = measure();
+                }
+                *w
+            }
+            None => *self.other.entry(ch).or_insert_with(measure),
+        }
+    }
+}
+
+/// A multiplicative hash for `char` keys: one multiply instead of SipHash per character.
+#[derive(Default)]
+struct CharHasher(u64);
+
+impl std::hash::Hasher for CharHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(n)).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
     }
 }
 
@@ -378,12 +420,57 @@ impl NodePage {
             && !self.wheel.running()
     }
 
-    pub(super) fn update_heights(&mut self, window: &Window, cx: &App) {
+    pub(super) fn update_heights(&mut self, window: &Window, cx: &mut Context<Self>) {
         let list_w = f32::from(self.list.viewport_bounds().size.width);
         let needs_measurement = self.sync_heights(list_w, window, cx);
-        if needs_measurement || self.needs_height_refinement(cx) {
+        if needs_measurement {
             window.request_animation_frame();
         }
+        if self.needs_height_refinement(cx) {
+            if self.display.len() <= EAGER_ROWS {
+                window.request_animation_frame();
+            } else {
+                self.refine_when_idle(window, cx);
+            }
+        }
+    }
+
+    /// Refine the rest of a large page's height estimates between frames. Asking for frames
+    /// until every row was refined redrew the whole window 120+ times after each zoom, search
+    /// or reset of a large page; the estimates only feed the scrollbar and scroll arithmetic,
+    /// so they are refined without drawing, and the scrollbar catches up a few times a second.
+    fn refine_when_idle(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.refine_task.is_some() {
+            return;
+        }
+        self.refine_task = Some(cx.spawn_in(window, async move |page, cx| {
+            let mut shown = Instant::now();
+            loop {
+                cx.background_executor().timer(Duration::from_millis(8)).await;
+                let more = page.update_in(cx, |p, window, cx| {
+                    if p.heights.refined_count >= p.display.len() {
+                        return false;
+                    }
+                    // A frame is due to sync the map with new rows first; dragging and wheel
+                    // scrolling pause refinement.
+                    if !p.heights.dirty && p.heights.dirty_sources.is_empty() && p.needs_height_refinement(cx) {
+                        let spacing = p.config.read(cx).config().line_spacing;
+                        p.refine_estimates(spacing, window, cx);
+                        let done = p.heights.refined_count >= p.display.len();
+                        if done || shown.elapsed() >= Duration::from_millis(250) {
+                            shown = Instant::now();
+                            cx.notify();
+                        }
+                        return !done;
+                    }
+                    true
+                });
+                if !matches!(more, Ok(true)) {
+                    break;
+                }
+            }
+            page.update(cx, |p, _| p.refine_task = None).ok();
+        }));
     }
 
     /// Returns true when the next paint will provide fresh viewport measurements.

@@ -12,6 +12,8 @@ use crate::overlays::image_preview::{ImagePreviewEvent, ImagePreviewModal};
 use crate::overlays::palette::{PaletteChoice, PaletteEvent, PaletteModal, PaletteMode};
 use crate::overlays::quick_capture::{QuickCaptureEvent, QuickCapturePanel};
 use crate::overlays::templates::{TemplatesEvent, TemplatesModal};
+use crate::overlays::update_dialog::{UpdateDialog, UpdateDialogEvent};
+use crate::services::updater::UpdateRelease;
 use crate::share::export::{PackageExportEvent, PackageExportModal};
 use crate::share::import::{PackageImportEvent, PackageImportModal};
 
@@ -29,6 +31,8 @@ pub enum OverlayAction {
     ImportApplied { parent: NodeId, highlight_nodes: Vec<NodeId>, reveal_node: Option<NodeId>, toast: String },
     CloseDialogHideToTray { remember: bool },
     CloseDialogQuit { remember: bool },
+    UpdateInstall(UpdateRelease),
+    UpdateSkip(String),
     Toast(String),
     ClosedAll,
 }
@@ -44,6 +48,7 @@ enum OverlayEntry {
     ExportPackage(Entity<PackageExportModal>),
     ImportPackage(Entity<PackageImportModal>),
     CloseDialog(Entity<CloseDialog>),
+    UpdateDialog(Entity<UpdateDialog>),
 }
 
 impl OverlayEntry {
@@ -65,6 +70,7 @@ impl OverlayEntry {
             }
             Self::ImportPackage(e) => e.read(cx).focus_handle(),
             Self::CloseDialog(e) => e.read(cx).focus_handle(),
+            Self::UpdateDialog(e) => e.read(cx).focus_handle(),
         };
         window.focus(&handle, cx);
     }
@@ -81,6 +87,7 @@ impl OverlayEntry {
             Self::ExportPackage(e) => e.clone().into_any_element(),
             Self::ImportPackage(e) => e.clone().into_any_element(),
             Self::CloseDialog(e) => e.clone().into_any_element(),
+            Self::UpdateDialog(e) => e.clone().into_any_element(),
         }
     }
 
@@ -121,6 +128,10 @@ impl OverlayStack {
 
     pub fn is_close_dialog_open(&self) -> bool {
         self.frames.iter().any(|f| matches!(f.entry, OverlayEntry::CloseDialog(_)))
+    }
+
+    pub fn is_update_dialog_open(&self) -> bool {
+        self.frames.iter().any(|f| matches!(f.entry, OverlayEntry::UpdateDialog(_)))
     }
 
     pub fn top_key_context(&self) -> Option<&'static str> {
@@ -390,6 +401,27 @@ impl OverlayStack {
             }
         });
         self.frames.push(StackFrame { entry: OverlayEntry::CloseDialog(entity), _sub: sub });
+        cx.notify();
+    }
+
+    pub fn push_update_dialog(&mut self, entity: Entity<UpdateDialog>, cx: &mut Context<Self>) {
+        if self.is_update_dialog_open() {
+            return;
+        }
+        let sub = cx.subscribe(&entity, |this, _, ev: &UpdateDialogEvent, cx| match ev {
+            UpdateDialogEvent::Install(release) => {
+                cx.emit(OverlayAction::UpdateInstall(release.clone()));
+            }
+            UpdateDialogEvent::Skip(version) => {
+                let version = version.clone();
+                this.pop(None, cx);
+                cx.emit(OverlayAction::UpdateSkip(version));
+            }
+            UpdateDialogEvent::Close => {
+                this.pop(None, cx);
+            }
+        });
+        self.frames.push(StackFrame { entry: OverlayEntry::UpdateDialog(entity), _sub: sub });
         cx.notify();
     }
 

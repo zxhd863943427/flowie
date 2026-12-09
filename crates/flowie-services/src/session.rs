@@ -674,8 +674,11 @@ impl DocumentSession {
             None => !self.ws.end_edit().is_empty(),
         };
         let prefs = self.ws.sync.prefs_revision();
+        let images = self.ws.blobs.len();
         let Some(session) = self.sync.session.as_mut() else { return };
         changed |= session.driver.pump(&mut self.ws);
+        // Images arriving change rows no record change names.
+        let mut reread = self.ws.blobs.len() != images;
         if session.first && session.driver.caught_up() {
             session.first = false;
             let joined = session.driver.received() > 0;
@@ -683,6 +686,7 @@ impl DocumentSession {
             if let Some(tutorial) = tutorial {
                 self.ws.discard_unsent(tutorial);
                 changed = true;
+                reread = true;
             }
             let Some(session) = self.sync.session.as_mut() else { return };
             session.driver.release_saves();
@@ -694,6 +698,7 @@ impl DocumentSession {
             cx.emit(SessionEvent::SavedSearchesChanged);
             cx.emit(SessionEvent::TemplatesChanged);
             changed = true;
+            reread = true;
         }
         let Some(session) = self.sync.session.as_mut() else { return };
         let through = session.config.through();
@@ -703,13 +708,15 @@ impl DocumentSession {
             session.last_synced = Some(chrono::Local::now());
         }
         session.status = status;
-        if changed {
-            cx.emit(SessionEvent::TreeChanged {
-                origin: None,
-                outcome: Outcome { structure_changed: true, ..Default::default() },
-                animate: false,
-                follow: false,
-            });
+        // What came from other devices, row by row; anything else that changed (the
+        // tutorial dropped, preferences, images arriving) reads the page again.
+        let mut outcome = self.ws.take_remote_outcome();
+        if changed && (outcome.is_empty() || reread) {
+            outcome.structure_changed = true;
+        }
+        let changed = changed || !outcome.is_empty();
+        if !outcome.is_empty() {
+            cx.emit(SessionEvent::TreeChanged { origin: None, outcome, animate: false, follow: false });
         }
         if changed || shown {
             cx.emit(SessionEvent::SyncStatusChanged);

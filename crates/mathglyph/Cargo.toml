@@ -29,7 +29,13 @@ name = "math_demo"
 required-features = ["gpui"]
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false, features = ["font-kit", "runtime_shaders"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false, features = ["wayland", "x11"] }
 
 [package.metadata.docs.rs]
 all-features = true

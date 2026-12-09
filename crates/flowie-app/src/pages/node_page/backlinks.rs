@@ -275,7 +275,7 @@ impl NodePage {
         cx.notify();
     }
 
-    fn invalidate_footer_height(&mut self) {
+    pub(super) fn invalidate_footer_height(&mut self) {
         self.heights.edges.1 = None;
         self.heights.bounds_stale = true;
         let footer_ix = self.display.len() + HEAD;

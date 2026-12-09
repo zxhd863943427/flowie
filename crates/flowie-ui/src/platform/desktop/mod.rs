@@ -13,7 +13,8 @@ use gpui::{AnyElement, App, ClipboardItem, Div, Menu, PathPromptOptions, Statefu
 
 use crate::i18n::t;
 use crate::platform::{
-    OpenSpec, Os, PickedFile, PlatformCapabilities, PlatformError, PlatformHost, SaveSpec, SaveTarget, WindowFrameStyle, MONO_FONT, OS,
+    OpenSpec, Os, PickedFile, PlatformCapabilities, PlatformError, PlatformHost, SaveSpec, SaveTarget, UpdateKind, WindowFrameStyle,
+    MONO_FONT, OS,
 };
 
 pub struct DesktopPlatform {
@@ -28,6 +29,8 @@ impl Default for DesktopPlatform {
 
 impl DesktopPlatform {
     pub fn new() -> Self {
+        let is_mas = (OS == Os::Mac && sandbox_container().is_some())
+            || std::env::var_os("FLOWIE_MAS_PREVIEW").is_some_and(|v| v != "0" && !v.is_empty());
         let caps = PlatformCapabilities {
             os: OS,
             shortcut_os: OS,
@@ -39,6 +42,7 @@ impl DesktopPlatform {
             supports_global_hotkey: true,
             supports_close_action_setting: matches!(OS, Os::Windows | Os::Linux),
             supports_window_frame: OS == Os::Linux,
+            update_kind: if is_mas { UpdateKind::AppStore } else { UpdateKind::Desktop },
             mono_font: MONO_FONT,
             os_display_name: match OS {
                 Os::Mac => "macOS",

@@ -55,16 +55,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install Linux build dependencies
         run: bash scripts/release/linux-deps.sh
-      - run: rustup toolchain install
+      - run: rustup toolchain install --profile minimal
       - run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: crates-verify
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
       - name: Resolve target crate(s) and validate tag metadata
         id: resolve
         env:
@@ -141,15 +142,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install Linux build dependencies
         run: bash scripts/release/linux-deps.sh
-      - run: rustup toolchain install
+      - run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: crates-publish
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
       - name: Check crates.io token secret
         id: token-check
         env:

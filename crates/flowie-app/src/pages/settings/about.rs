@@ -4,11 +4,13 @@
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight};
 
 use crate::command_schema::BindingTarget;
-use crate::components::{Button, Choice, SettingRow, SettingsGroup};
+use crate::components::{Button, Choice, SettingRow, SettingsGroup, Switch};
 use crate::i18n::{self, t};
 use crate::pages::settings::SettingsPage;
+use crate::pages::whats_new::running_version;
 use crate::pages::PageEvent;
 use crate::platform;
+use crate::services::updater::UpdateState;
 use crate::ui::styled::{h_flex, v_flex};
 use crate::ui::theme::ActiveTheme;
 
@@ -82,6 +84,69 @@ impl SettingsPage {
 
         let main = v_flex().gap(px((12. * theme.ui_scale).round())).child(hero).child(app);
 
+        let updates = caps.supports_updates().then(|| {
+            let auto_on = cfg.auto_check_updates;
+            let auto_switch = Switch::new("auto-check-updates", auto_on).on_click(cx.listener(move |this, _, _, cx| {
+                this.config.update(cx, |store, cx| store.update_mut(cx, |c| c.auto_check_updates = !auto_on));
+            }));
+
+            let pre_row = caps.supports_prereleases().then(|| {
+                let pre_on = cfg.update_prereleases;
+                let updater_for_pre = self.updater.clone();
+                let pre_switch = Switch::new("update-prereleases", pre_on).on_click(cx.listener(move |this, _, _, cx| {
+                    this.config.update(cx, |store, cx| store.update_mut(cx, |c| c.update_prereleases = !pre_on));
+                    if let Some(updater) = updater_for_pre.as_ref() {
+                        updater.update(cx, |svc, cx| svc.check(false, running_version(), cx));
+                    }
+                }));
+                SettingRow::new(t!("settings.about.updates.prereleases"))
+                    .description(t!("settings.about.updates.prereleases_hint"))
+                    .control(pre_switch)
+            });
+
+            let state = self.updater.as_ref().map(|u| u.read(cx).state.clone()).unwrap_or(UpdateState::Idle);
+            let status_desc: Option<String> = match &state {
+                UpdateState::Idle => None,
+                UpdateState::Checking => Some(t!("settings.about.updates.checking").to_string()),
+                UpdateState::UpToDate { .. } => Some(t!("settings.about.updates.up_to_date").to_string()),
+                UpdateState::Available { release, .. } => {
+                    Some(t!("settings.about.updates.available", version = release.version).to_string())
+                }
+                UpdateState::Downloading { downloaded, total, .. } => {
+                    let percent = total.filter(|&t| t > 0).map(|t| (downloaded * 100 / t).min(100)).unwrap_or(0);
+                    Some(t!("settings.about.updates.downloading", percent = percent).to_string())
+                }
+                UpdateState::Installing { .. } => Some(t!("settings.about.updates.installing").to_string()),
+                UpdateState::Failed { message, .. } => Some(t!("settings.about.updates.failed", error = message).to_string()),
+            };
+
+            let status_btn = match &state {
+                UpdateState::Checking => Button::secondary("check-updates", t!("settings.about.updates.checking")).disabled(true),
+                UpdateState::Available { .. }
+                | UpdateState::Downloading { .. }
+                | UpdateState::Installing { .. }
+                | UpdateState::Failed { release: Some(_), .. } => Button::secondary("view-update", t!("settings.about.updates.view"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::Dispatch(BindingTarget::simple("app.check_updates"))))),
+                _ => Button::secondary("check-updates", t!("settings.about.updates.check_now"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::Dispatch(BindingTarget::simple("app.check_updates"))))),
+            };
+
+            let mut status_row = SettingRow::new(t!("settings.about.updates.status")).control(status_btn);
+            if let Some(desc) = status_desc {
+                status_row = status_row.description(desc);
+            }
+
+            SettingsGroup::new()
+                .title(t!("settings.about.group.updates"))
+                .child(
+                    SettingRow::new(t!("settings.about.updates.auto_check"))
+                        .description(t!("settings.about.updates.auto_check_hint"))
+                        .control(auto_switch),
+                )
+                .when_some(pre_row, |group, row| group.child(row))
+                .child(status_row)
+        });
+
         let contact = SettingsGroup::new()
             .title(t!("settings.about.group.contact"))
             .child(
@@ -97,6 +162,11 @@ impl SettingsPage {
                 ),
             );
 
-        self.tab_body("about", cx, [main.into_any_element(), contact.into_any_element()])
+        let mut sections = vec![main.into_any_element()];
+        if let Some(updates) = updates {
+            sections.push(updates.into_any_element());
+        }
+        sections.push(contact.into_any_element());
+        self.tab_body("about", cx, sections)
     }
 }

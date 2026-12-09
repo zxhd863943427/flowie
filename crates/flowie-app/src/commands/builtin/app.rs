@@ -148,6 +148,21 @@ pub(super) fn register(reg: &mut CommandRegistry) {
     });
 
     reg.register(CommandSpec {
+        id: CommandId::new("app.check_updates"),
+        capability: ui_cap,
+        undo: CommandUndoPolicy::None,
+        evaluate: |_, _, cx| CommandState {
+            enabled: platform::host(cx).capabilities().supports_updates(),
+            checked: false,
+            label_override: None,
+        },
+        run: |host, _, window, cx| {
+            host.check_for_updates(window, cx);
+            Ok(CommandOutput::Void)
+        },
+    });
+
+    reg.register(CommandSpec {
         id: CommandId::new("app.quit"),
         capability: ui_cap,
         undo: CommandUndoPolicy::None,

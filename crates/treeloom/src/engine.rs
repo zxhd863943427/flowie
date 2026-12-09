@@ -243,6 +243,7 @@ where
         codec: &dyn EnvelopeCodec<Id, Rec, Aux, Env>,
         results: Vec<SaveResult<Env>>,
     ) {
+        let mut batch = Batch::default();
         for result in results {
             match result {
                 SaveResult::Saved { id, etag } if codec.is_aux_id(&id) => {
@@ -261,6 +262,9 @@ where
                     let Some(sent) = self.in_flight.remove(&id) else {
                         continue;
                     };
+                    if batch.touches(&id) {
+                        std::mem::take(&mut batch).flush(store);
+                    }
                     let covered = store.local(&id).is_none_or(|local| local.merge(&sent) == sent);
                     if covered {
                         store.clear_unsent(&id);
@@ -276,7 +280,7 @@ where
                         continue;
                     };
                     self.in_flight.remove(&id);
-                    self.take(store, codec, &server);
+                    self.take(store, codec, &mut batch, &server);
                 }
                 SaveResult::Failed { id, .. } if codec.is_aux_id(&id) => {
                     self.aux_in_flight = None;
@@ -288,9 +292,14 @@ where
                 }
             }
         }
+        batch.flush(store);
     }
 
     /// Applies a fetched [`ChangeBatch`] and advances the store cursor.
+    ///
+    /// The whole batch reaches the store in one [`RecordStore::apply`] call, followed by its
+    /// bases, so a store that derives a view from its records (a tree's children and
+    /// reachability) derives it once per batch rather than once per record.
     ///
     /// Returns the ids of primary records that were updated (skipping echoes whose `etag`
     /// already matches the stored base).
@@ -300,7 +309,9 @@ where
         codec: &dyn EnvelopeCodec<Id, Rec, Aux, Env>,
         batch: ChangeBatch<Env>,
     ) -> Vec<Id> {
-        let ids = batch.records.iter().filter_map(|e| self.take(store, codec, e)).collect();
+        let mut merged = Batch::default();
+        let ids = batch.records.iter().filter_map(|e| self.take(store, codec, &mut merged, e)).collect();
+        merged.flush(store);
         store.set_cursor(batch.cursor);
         ids
     }
@@ -323,10 +334,12 @@ where
         }
     }
 
+    /// Merge one fetched or conflicting record into `batch`, which the caller applies.
     fn take<Env: WireEnvelope>(
         &mut self,
         store: &mut dyn RecordStore<Id, Rec, Aux>,
         codec: &dyn EnvelopeCodec<Id, Rec, Aux, Env>,
+        batch: &mut Batch<Id, Rec>,
         envelope: &Env,
     ) -> Option<Id> {
         if codec.is_aux_envelope(envelope) {
@@ -334,12 +347,13 @@ where
             return None;
         }
         let (id, remote) = codec.decode_record(envelope)?;
-        if envelope.etag().is_some() && store.base(&id).is_some_and(|(etag, _)| envelope.etag() == Some(etag.as_str())) {
+        let base = batch.base(store, &id);
+        if envelope.etag().is_some() && base.as_ref().is_some_and(|(etag, _)| envelope.etag() == Some(etag.as_str())) {
             return None;
         }
-        let merged = match store.local(&id) {
+        let merged = match batch.local(store, &id) {
             Some(local) => {
-                if let Some((_, base)) = store.base(&id) {
+                if let Some((_, base)) = &base {
                     for (field, value) in base.lost_values(&local, &remote) {
                         store.keep_lost(&id, field, value);
                     }
@@ -348,11 +362,78 @@ where
             }
             None => remote.clone(),
         };
-        store.apply(vec![merged]);
+        batch.put(id.clone(), merged);
         if let Some(etag) = envelope.etag() {
-            store.set_base(&id, etag.to_string(), remote);
+            batch.set_base(id.clone(), etag.to_string(), remote);
         }
         Some(id)
+    }
+}
+
+/// Records merged from one fetch or save answer, waiting to reach the store together.
+/// A record that comes twice merges with its first version here, not with the store's.
+struct Batch<Id, Rec> {
+    merged: Vec<Rec>,
+    merged_at: HashMap<Id, usize>,
+    bases: Vec<(Id, String, Rec)>,
+    base_at: HashMap<Id, usize>,
+}
+
+impl<Id, Rec> Default for Batch<Id, Rec> {
+    fn default() -> Self {
+        Self { merged: Vec::new(), merged_at: HashMap::new(), bases: Vec::new(), base_at: HashMap::new() }
+    }
+}
+
+impl<Id: Clone + Eq + Hash, Rec: Clone> Batch<Id, Rec> {
+    fn local<Aux>(&self, store: &dyn RecordStore<Id, Rec, Aux>, id: &Id) -> Option<Rec> {
+        match self.merged_at.get(id) {
+            Some(&ix) => Some(self.merged[ix].clone()),
+            None => store.local(id),
+        }
+    }
+
+    fn base<Aux>(&self, store: &dyn RecordStore<Id, Rec, Aux>, id: &Id) -> Option<(String, Rec)> {
+        match self.base_at.get(id) {
+            Some(&ix) => Some((self.bases[ix].1.clone(), self.bases[ix].2.clone())),
+            None => store.base(id),
+        }
+    }
+
+    fn put(&mut self, id: Id, record: Rec) {
+        match self.merged_at.get(&id) {
+            Some(&ix) => self.merged[ix] = record,
+            None => {
+                self.merged_at.insert(id, self.merged.len());
+                self.merged.push(record);
+            }
+        }
+    }
+
+    fn set_base(&mut self, id: Id, etag: String, record: Rec) {
+        match self.base_at.get(&id) {
+            Some(&ix) => self.bases[ix] = (id, etag, record),
+            None => {
+                self.base_at.insert(id.clone(), self.bases.len());
+                self.bases.push((id, etag, record));
+            }
+        }
+    }
+
+    /// Whether `id` waits in this batch.
+    fn touches(&self, id: &Id) -> bool {
+        self.merged_at.contains_key(id) || self.base_at.contains_key(id)
+    }
+
+    /// Apply the records, then note their bases: a base saved without its record would let
+    /// the next fetch skip a version never applied.
+    fn flush<Aux>(self, store: &mut dyn RecordStore<Id, Rec, Aux>) {
+        if !self.merged.is_empty() {
+            store.apply(self.merged);
+        }
+        for (id, etag, record) in self.bases {
+            store.set_base(&id, etag, record);
+        }
     }
 }
 

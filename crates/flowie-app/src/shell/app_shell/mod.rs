@@ -36,12 +36,13 @@ use crate::pages::{PageEvent, PageRoute};
 use crate::platform::{self, WindowFrameStyle};
 use crate::services::file_service::{FileEvent, FileService, PreparedPackage};
 use crate::services::session::{DocumentSession, SessionEvent};
+use crate::services::updater::{UpdateEvent, UpdateRelease, UpdateService, UpdateState};
 use crate::shell::menu_bar::{render_menu_bar, MenuBarState};
 use crate::shell::overlay_stack::{OverlayAction, OverlayStack};
 use crate::shell::page_host::PageHost;
 use crate::shell::window::{Place, WindowState};
 use crate::tutorial::insert_tutorial;
-use crate::ui::styled::v_flex;
+use crate::ui::styled::{h_flex, v_flex};
 use crate::ui::theme::{set_active_theme, ThemeRegistry};
 
 enum PendingWindowOp {
@@ -91,6 +92,7 @@ enum PendingWindowOp {
         bytes: Vec<u8>,
         extra_images: Vec<(PathBuf, String)>,
     },
+    OpenUpdateDialog(UpdateRelease),
     RestorePageFocus,
 }
 
@@ -100,6 +102,7 @@ pub struct AppShell {
     pub file_service: Entity<FileService>,
     pub page_host: Entity<PageHost>,
     pub overlays: Entity<OverlayStack>,
+    pub updater: Entity<UpdateService>,
     pub window_state: WindowState,
     pub menu_bar: MenuBarState,
     pub toast: Option<String>,
@@ -118,6 +121,8 @@ pub struct AppShell {
     pub(crate) keep_alive_on_close: bool,
     save_status_tx: Option<UnboundedSender<Option<String>>>,
     sync_pump_task: Option<Task<()>>,
+    _startup_update_task: Option<Task<()>>,
+    manual_update_check: bool,
     pending_ops: Vec<PendingWindowOp>,
     whats_new_pending_record: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -192,8 +197,9 @@ impl AppShell {
             }
         }
 
+        let updater = cx.new(|_| UpdateService::new(config.clone()));
         let page_host = cx.new(|cx| {
-            PageHost::new(
+            let mut host = PageHost::new(
                 session.clone(),
                 config.clone(),
                 file_service.clone(),
@@ -202,7 +208,9 @@ impl AppShell {
                 false,
                 whats_new_after.clone(),
                 cx,
-            )
+            );
+            host.set_updater(updater.clone(), cx);
+            host
         });
         let overlays = cx.new(|_| OverlayStack::new());
 
@@ -222,11 +230,53 @@ impl AppShell {
         subs.push(cx.subscribe(&overlays, |this, _, ev: &OverlayAction, cx| {
             this.handle_overlay_action(ev, cx);
         }));
+        subs.push(cx.subscribe(&updater, |this, _, ev: &UpdateEvent, cx| match ev {
+            UpdateEvent::StateChanged => {
+                let state = this.updater.read(cx).state.clone();
+                match state {
+                    UpdateState::UpToDate { checked_manually: true } => {
+                        this.manual_update_check = false;
+                        this.show_toast(t!("toast.up_to_date", version = whats_new::running_version()).to_string(), cx);
+                    }
+                    UpdateState::Failed { message, release: None } if this.manual_update_check => {
+                        this.manual_update_check = false;
+                        this.show_toast(t!("settings.about.updates.failed", error = message).to_string(), cx);
+                    }
+                    UpdateState::UpToDate { .. } | UpdateState::Available { .. } => {
+                        this.manual_update_check = false;
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            }
+            UpdateEvent::PromptAvailable(release) => {
+                if matches!(this.updater.read(cx).state, UpdateState::Available { manual: true, .. }) {
+                    this.pending_ops.push(PendingWindowOp::OpenUpdateDialog(release.clone()));
+                }
+                cx.notify();
+            }
+            UpdateEvent::ReadyToRelaunch => {
+                let _ = this.flush(cx);
+                cx.quit();
+            }
+        }));
 
         let cached_route = page_host.read(cx).active_route(cx);
         let cached_zoom = page_host.read(cx).current_zoom(cx);
         let cached_can_back = page_host.read(cx).can_back();
         let cached_can_forward = page_host.read(cx).can_forward();
+
+        let _startup_update_task = (platform::host(cx).capabilities().supports_updates()
+            && config.read(cx).config().auto_check_updates
+            && !background)
+            .then(|| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                    let _ = this.update(cx, |shell, cx| {
+                        shell.updater.update(cx, |u, cx| u.check(false, whats_new::running_version(), cx));
+                    });
+                })
+            });
 
         let mut shell = Self {
             session: session.clone(),
@@ -234,6 +284,7 @@ impl AppShell {
             file_service,
             page_host,
             overlays,
+            updater,
             window_state: WindowState::new(saved_place),
             menu_bar: MenuBarState::default(),
             toast: None,
@@ -252,6 +303,8 @@ impl AppShell {
             keep_alive_on_close: false,
             save_status_tx,
             sync_pump_task: None,
+            _startup_update_task,
+            manual_update_check: false,
             pending_ops: Vec::new(),
             whats_new_pending_record,
             _subscriptions: subs,
@@ -311,6 +364,20 @@ impl AppShell {
             }),
         ))
     }
+
+    fn render_update_banner(&self, release: &UpdateRelease, cx: &mut Context<Self>) -> Banner {
+        let rel_view = release.clone();
+        let actions = h_flex()
+            .gap_2()
+            .child(Button::secondary("update-banner-view", t!("update_banner.view")).on_click(cx.listener(move |this, _, _, cx| {
+                this.pending_ops.push(PendingWindowOp::OpenUpdateDialog(rel_view.clone()));
+                cx.notify();
+            })))
+            .child(Button::plain("update-banner-dismiss", t!("update_banner.dismiss")).on_click(cx.listener(|this, _, _, cx| {
+                this.updater.update(cx, |u, cx| u.dismiss_banner(cx));
+            })));
+        Banner::accent(t!("update_banner.available", version = release.version)).action(actions)
+    }
 }
 
 impl Render for AppShell {
@@ -365,6 +432,10 @@ impl Render for AppShell {
             .when_some(menu_bar, |this, bar| this.child(bar))
             .when_some(self.load_error.as_ref(), |this, err| this.child(Banner::danger(err.clone())))
             .when_some(self.save_error.as_ref(), |this, err| this.child(self.render_save_banner(err, cx)))
+            .when_some(
+                (!self.overlays.read(cx).is_update_dialog_open()).then(|| self.updater.read(cx).banner_release(cx).cloned()).flatten(),
+                |this, rel| this.child(self.render_update_banner(&rel, cx)),
+            )
             .child(self.page_host.clone())
             .when_some(overlay_el, |this, ov| this.child(ov))
             .when_some(self.toast.as_ref(), |this, msg| this.child(Toast::new(msg.clone())))

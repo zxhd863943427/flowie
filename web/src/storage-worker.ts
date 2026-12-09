@@ -97,21 +97,32 @@ async function initOpfs(): Promise<void> {
 }
 
 let queue: Promise<void> = Promise.resolve();
+// The newest database copy not written yet: copies that arrive while one is being written
+// replace each other, so a burst of saves writes once and memory doesn't grow with it.
+let pendingDb: Uint8Array | null = null;
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
+  if (msg.type === "saveDb") {
+    pendingDb = msg.bytes;
+  }
   queue = queue.then(async () => {
     switch (msg.type) {
       case "init":
         await initOpfs();
         break;
-      case "saveDb":
-        if (dbAccess) {
-          dbAccess.truncate(0);
-          dbAccess.write(msg.bytes, { at: 0 });
+      case "saveDb": {
+        const bytes = pendingDb;
+        pendingDb = null;
+        if (dbAccess && bytes) {
+          // Write over the old copy before cutting it to length, so a tab closed mid-write
+          // never leaves an empty file.
+          dbAccess.write(bytes, { at: 0 });
+          dbAccess.truncate(bytes.byteLength);
           dbAccess.flush();
         }
         break;
+      }
       case "saveSnapshot":
         if (snapshotsDir) {
           await writeFileBytes(snapshotsDir, msg.name, msg.bytes);

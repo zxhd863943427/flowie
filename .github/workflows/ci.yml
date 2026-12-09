@@ -27,7 +27,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -41,59 +41,179 @@ env:
 
 jobs:
   lint:
-    name: Formatting, changelogs, formats and wasm
+    name: Fast checks, deny and change plan
     runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.changes.outputs.rust }}
+      linux_all: ${{ steps.changes.outputs.linux_all }}
+      desktop_ui: ${{ steps.changes.outputs.desktop_ui }}
+      apple: ${{ steps.changes.outputs.apple }}
+      web: ${{ steps.changes.outputs.web }}
+      crates_io: ${{ steps.changes.outputs.crates_io }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - run: rustup toolchain install
-      - run: rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+          persist-credentials: false
+      - uses: dorny/paths-filter@v4
+        id: changes
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --all -- --check
+          filters: |
+            rust:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'crates/**'
+              - 'third_party/**'
+              - '.github/workflows/ci.yml'
+            linux_all:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'assets/icon.png'
+              - 'assets/AppIcon.ico'
+              - 'third_party/**'
+              - 'crates/**'
+              - '!crates/flowie-ffi/**'
+              - '.github/workflows/ci.yml'
+            desktop_ui:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'assets/icon.png'
+              - 'assets/AppIcon.ico'
+              - 'third_party/gpui-pre-macos/**'
+              - 'crates/flowie-ui/**'
+              - 'crates/flowie-app/**'
+              - 'crates/flowie-services/**'
+              - 'crates/flowie-core/**'
+              - 'crates/flowie-doc/**'
+              - 'crates/flowie-sync/**'
+              - 'crates/flowie-editor/**'
+              - 'crates/flowie-cloudkit/**'
+              - 'crates/mathglyph/**'
+              - 'crates/scrollmap/**'
+              - 'crates/midrank/**'
+              - 'crates/outlinemd/**'
+              - 'crates/treeloom/**'
+              - '.github/workflows/ci.yml'
+            apple:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'apple/**'
+              - 'scripts/apple/**'
+              - 'crates/flowie-ffi/**'
+              - 'crates/flowie-cloudkit/**'
+              - 'crates/flowie-doc/**'
+              - 'crates/flowie-core/**'
+              - 'crates/flowie-sync/**'
+              - 'crates/mathglyph/**'
+              - 'crates/midrank/**'
+              - 'crates/outlinemd/**'
+              - 'crates/treeloom/**'
+              - '.github/workflows/ci.yml'
+            web:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'third_party/gpui-pre-web/**'
+              - 'web/**'
+              - 'scripts/release/build-web.sh'
+              - 'scripts/ci/wasm-check.sh'
+              - 'scripts/ci/ensure-web-tools.sh'
+              - 'assets/icon.png'
+              - 'crates/flowie-wasm/**'
+              - 'crates/flowie-app/**'
+              - 'crates/flowie-services/**'
+              - 'crates/flowie-editor/**'
+              - 'crates/flowie-server/**'
+              - 'crates/flowie-core/**'
+              - 'crates/flowie-doc/**'
+              - 'crates/flowie-sync/**'
+              - 'crates/mathglyph/**'
+              - 'crates/scrollmap/**'
+              - 'crates/midrank/**'
+              - 'crates/outlinemd/**'
+              - 'crates/treeloom/**'
+              - 'crates/flowie-ui/**'
+              - '!crates/flowie-ui/src/platform/desktop/**'
+              - '.github/workflows/ci.yml'
+            crates_io:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/midrank/**'
+              - 'crates/mathglyph/**'
+              - 'crates/outlinemd/**'
+              - 'crates/scrollmap/**'
+              - 'crates/treeloom/**'
+              - 'scripts/ci/check-crates.sh'
+              - '.github/workflows/ci.yml'
+            deny:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'deny.toml'
+              - 'crates/**/Cargo.toml'
+              - '.github/workflows/ci.yml'
       - name: Check bilingual changelogs
         run: bash scripts/release/release-notes.sh --check
       - name: Check database formats
         run: bash scripts/ci/check-formats.sh
-      - name: Check standalone crates
+      - name: Check standalone crates metadata
         run: bash scripts/ci/check-crates.sh --quick
-      - run: cargo check --locked -p flowie-core -p flowie-sync -p midrank -p mathglyph -p outlinemd -p scrollmap -p treeloom --no-default-features --target wasm32-unknown-unknown
+      - name: Install Rust toolchain for formatting
+        if: steps.changes.outputs.rust == 'true'
+        run: rustup toolchain install --profile minimal
+      - name: Check Rust formatting
+        if: steps.changes.outputs.rust == 'true'
+        run: cargo fmt --all -- --check
+      - name: Check licenses and advisories
+        if: steps.changes.outputs.deny == 'true'
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
 
   web:
     name: Browser version
+    needs: lint
+    if: needs.lint.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
+      - run: rustup toolchain install --profile minimal
       - run: rustup target add wasm32-unknown-unknown && rustup component add llvm-tools
       - uses: Swatinem/rust-cache@v2
         with:
+          key: web
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Ensure prebuilt wasm-bindgen tools
+        run: bash scripts/ci/ensure-web-tools.sh wasm-bindgen
       - name: Run flowie-wasm tests under Node
         run: sh scripts/ci/wasm-check.sh
-      - name: Install wasm-opt
-        run: |
-          version="version_134.a"
-          archive="binaryen-${version}-x86_64-linux.tar.gz"
-          curl -fsSL -o "${RUNNER_TEMP}/${archive}" \
-            "https://github.com/WebAssembly/binaryen/releases/download/${version}/${archive}"
-          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
-          mkdir -p "${RUNNER_TEMP}/binaryen"
-          tar -xzf "${RUNNER_TEMP}/${archive}" --strip-components=1 -C "${RUNNER_TEMP}/binaryen"
-          rm -f "${RUNNER_TEMP}/${archive}"
-          echo "${RUNNER_TEMP}/binaryen/bin" >> "$GITHUB_PATH"
-      # flowie-wasm into web/pkg, then the page's type check and Vite build into web/dist
-      - run: sh scripts/release/build-web.sh
+      # Fast PR/CI wasm build (no thin-LTO / wasm-opt -Os); production optimization runs in pages.yml on main.
+      - name: Build browser app (fast CI profile)
+        env:
+          FLOWIE_WEB_FAST: "1"
+        run: sh scripts/release/build-web.sh
       - name: Build flowie-server for end-to-end tests
         run: cargo build -p flowie-server --locked
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('web/package-lock.json') }}
+      - name: Install Playwright system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        working-directory: web
+        run: npx playwright install-deps chromium
       - name: Install Chromium for Playwright
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: web
         run: |
           for attempt in 1 2 3; do
@@ -109,41 +229,74 @@ jobs:
           FLOWIE_SERVER_BIN: ${{ github.workspace }}/target/debug/flowie-server
         run: npm run e2e
 
-  deny:
-    name: Licenses and advisories
+  test-linux:
+    name: Test (Linux full suite)
+    needs: lint
+    if: needs.lint.outputs.linux_all == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check
-
-  test:
-    name: Test (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macOS
-            runner: macos-latest
-          - platform: Windows
-            runner: windows-latest
-          - platform: Linux
-            runner: ubuntu-22.04
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
       - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
         run: bash scripts/release/linux-deps.sh
-      - run: rustup toolchain install
+      - run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
+          key: linux-full
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo clippy --workspace --exclude flowie-ffi --all-targets --locked
+      - name: Clippy flowie-app (debug-api)
+        if: needs.lint.outputs.desktop_ui == 'true'
+        run: cargo clippy --locked -p flowie-app --lib --tests --features debug-api
       - uses: taiki-e/install-action@nextest
-      # Test binaries run in parallel; standalone crate doctests and no-default-features run right after.
-      - run: cargo nextest run --workspace --locked
-      - run: cargo nextest run --locked -p midrank -p mathglyph -p outlinemd -p scrollmap -p treeloom --no-default-features
-      - run: cargo nextest run --locked -p midrank -p mathglyph -p outlinemd -p scrollmap -p treeloom --all-features
-      - run: cargo test --doc --locked -p midrank -p mathglyph -p outlinemd -p scrollmap -p treeloom --all-features
+      - run: cargo nextest run --workspace --exclude flowie-ffi --locked
+      - name: Test flowie-app (debug-api)
+        if: needs.lint.outputs.desktop_ui == 'true'
+        run: cargo nextest run --locked -p flowie-app --lib --features debug-api -E 'test(/^debug_api::/) | test(/cli_/)'
+      - name: Test standalone crates feature matrix and doctests
+        if: needs.lint.outputs.crates_io == 'true'
+        run: |
+          cargo nextest run --locked -p midrank -p mathglyph -p outlinemd -p scrollmap -p treeloom --no-default-features
+          cargo nextest run --locked -p midrank -p mathglyph -p outlinemd -p scrollmap -p treeloom --all-features
+          cargo test --doc --locked -p midrank -p mathglyph -p outlinemd -p scrollmap -p treeloom --all-features
+
+  test-windows:
+    name: Test (Windows platform)
+    needs: lint
+    if: needs.lint.outputs.desktop_ui == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-platform
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked -p flowie-ui -p flowie-app -p flowie-core --lib --tests
+      - uses: taiki-e/install-action@nextest
+      - run: cargo nextest run --locked -p flowie-ui -p flowie-app -p flowie-core
+
+  test-macos:
+    name: Test (macOS platform & Apple FFI)
+    needs: lint
+    if: needs.lint.outputs.desktop_ui == 'true' || needs.lint.outputs.apple == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-platform
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy and test macOS desktop crates
+        if: needs.lint.outputs.desktop_ui == 'true'
+        run: |
+          cargo clippy --locked -p flowie-ui -p flowie-app -p flowie-cloudkit --lib --tests
+      - uses: taiki-e/install-action@nextest
+      - name: Run macOS desktop tests
+        if: needs.lint.outputs.desktop_ui == 'true'
+        run: cargo nextest run --locked -p flowie-ui -p flowie-app -p flowie-cloudkit
+      - name: Clippy and test flowie-ffi
+        if: needs.lint.outputs.apple == 'true'
+        run: |
+          cargo clippy --locked -p flowie-ffi --lib --tests
+          cargo nextest run --locked -p flowie-ffi

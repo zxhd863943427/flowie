@@ -738,7 +738,13 @@ impl Query {
             }
             Term::New => self.new.contains(&node.id),
             Term::Changed(ms) => now - node.modified <= *ms,
-            Term::DatePrefix(p) => dates.get_or_insert_with(|| node_dates(node)).iter().any(|d| d.starts_with(p.as_str())),
+            // A date starting with `p` is text of the bullet, so without `p` in it there's none:
+            // a substring scan skips parsing almost every bullet.
+            Term::DatePrefix(p) => {
+                (memchr::memmem::find(node.text.as_bytes(), p.as_bytes()).is_some()
+                    || memchr::memmem::find(node.note.as_bytes(), p.as_bytes()).is_some())
+                    && dates.get_or_insert_with(|| node_dates(node)).iter().any(|d| d.starts_with(p.as_str()))
+            }
             Term::Before(b) => dates.get_or_insert_with(|| node_dates(node)).iter().any(|d| *d < b.as_str()),
             Term::After(a) => dates.get_or_insert_with(|| node_dates(node)).iter().any(|d| *d > a.as_str()),
         };

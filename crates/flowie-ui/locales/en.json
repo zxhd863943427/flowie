@@ -13,6 +13,7 @@
   "outline": {
     "linked_from": "Linked from",
     "mirrored_in": "Mirrored in",
+    "footer_show_more": "Show {count} more",
     "show_more": "Show more",
     "show_less": "Show less",
     "reading_mode_badge": "Reading mode",
@@ -69,6 +70,7 @@
   },
   "toast": {
     "page_created": "Created page “{name}” on Home",
+    "up_to_date": "Flowie {version} is the latest version.",
     "mirror_into_self": "Can't mirror a bullet inside itself",
     "nothing_to_import": "Nothing to import",
     "import_package_alone": "Import Flowie share packages one at a time, separately from other files.",
@@ -482,7 +484,23 @@
       "open": "Open",
       "data_hint": "The outline database and its images.",
       "group": {
-        "contact": "Contact"
+        "contact": "Contact",
+        "updates": "Updates"
+      },
+      "updates": {
+        "auto_check": "Check automatically",
+        "auto_check_hint": "Check for new versions in the background on launch.",
+        "prereleases": "Include release candidates",
+        "prereleases_hint": "Receive pre-release (-rc) update prompts before final release.",
+        "status": "Software update",
+        "check_now": "Check for updates",
+        "checking": "Checking for updates…",
+        "up_to_date": "Flowie is up to date.",
+        "available": "Flowie {version} is available.",
+        "downloading": "Downloading update ({percent}%)…",
+        "installing": "Installing update…",
+        "failed": "Update check failed: {error}",
+        "view": "View Update…"
       },
       "feedback_hint": "Report a problem or suggest an idea by email.",
       "write": "Write…",
@@ -509,7 +527,8 @@
       "feedback": "Send Feedback…",
       "privacy": "Privacy Policy",
       "terms": "Terms of Use",
-      "whats_new": "What's New"
+      "whats_new": "What's New",
+      "check_updates": "Check for Updates…"
     },
     "file": {
       "title": "File",
@@ -924,5 +943,28 @@
     "hint": "{save} save · {open} open · Esc close",
     "hint_draft": "{save} save · {open} open · {clear} clear",
     "target_missing": "Destination was deleted; saved to Today’s Journal"
+  },
+  "update_banner": {
+    "available": "Flowie {version} is available",
+    "view": "View & Update",
+    "dismiss": "Dismiss"
+  },
+  "update_dialog": {
+    "title": "Flowie {version} is available",
+    "subtitle": "Current {current} · Released {date}",
+    "candidate": "Candidate",
+    "no_notes": "See the full changelog on flowie.org.",
+    "open_notes": "Full Changelog ↗",
+    "open_download": "Download Page ↗",
+    "downloading_pct": "Downloading {done} / {total} ({percent}%)",
+    "downloading_bytes": "Downloading ({done})…",
+    "installing": "Installing update and preparing to relaunch…",
+    "skip": "Skip this version",
+    "later": "Later",
+    "install": "Update & Relaunch",
+    "refresh_install": "Refresh to Update",
+    "open_app_store": "Update on App Store ↗",
+    "retry": "Retry",
+    "unavailable": "Automatic installation isn’t available for this package. Use the download page instead."
   }
 }

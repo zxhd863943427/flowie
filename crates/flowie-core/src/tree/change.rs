@@ -41,6 +41,23 @@ impl Field {
         }
     }
 
+    /// Whether `before` and `after` hold the same value in this field: what comparing their
+    /// [`Value::of`]s says, without copying the text.
+    pub fn same(self, before: &Node, after: &Node) -> bool {
+        match self {
+            Field::Position => before.parent == after.parent && before.rank == after.rank,
+            Field::Text => before.text == after.text,
+            Field::Note => before.note == after.note,
+            Field::Completed => before.completed == after.completed,
+            Field::Collapsed => before.collapsed == after.collapsed,
+            Field::Kind => before.kind == after.kind,
+            Field::Mirror => before.mirror == after.mirror,
+            Field::Image => before.image == after.image,
+            Field::Deleted => before.deleted_at == after.deleted_at,
+            Field::Modified => before.modified == after.modified,
+        }
+    }
+
     pub const ALL: [Field; 10] = [
         Field::Position,
         Field::Text,
@@ -133,8 +150,7 @@ impl Value {
 /// The synced registers that differ between two states of a record (its star included,
 /// which undo leaves out).
 pub fn changed_regs(before: &Node, after: &Node) -> Vec<Reg> {
-    let mut regs: Vec<Reg> =
-        Field::ALL.into_iter().filter(|f| Value::of(before, *f) != Value::of(after, *f)).filter_map(Field::reg).collect();
+    let mut regs: Vec<Reg> = Field::ALL.into_iter().filter(|f| !f.same(before, after)).filter_map(Field::reg).collect();
     if before.star != after.star {
         regs.push(Reg::Star);
     }
@@ -184,10 +200,8 @@ impl Change {
     pub fn diff(before: &Node, after: &Node) -> Vec<Change> {
         Field::ALL
             .into_iter()
-            .filter_map(|field| {
-                let (b, a) = (Value::of(before, field), Value::of(after, field));
-                (b != a).then(|| Change { id: after.id, edit: Edit::set(b, a) })
-            })
+            .filter(|field| !field.same(before, after))
+            .map(|field| Change { id: after.id, edit: Edit::set(Value::of(before, field), Value::of(after, field)) })
             .collect()
     }
 
@@ -208,5 +222,37 @@ impl Change {
             Edit::Fold { .. } => Vec::new(),
             Edit::Set(patch) => [patch.before.parent(), patch.after.parent()].into_iter().flatten().collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ROOT;
+
+    #[test]
+    fn same_agrees_with_comparing_values_for_every_field() {
+        let base = Node::new(NodeId::random(), ROOT, crate::rank::between(None, None));
+        let changes: [fn(&mut Node); 10] = [
+            |n| n.rank = "zz".into(),
+            |n| n.text = "text".into(),
+            |n| n.note = "note".into(),
+            |n| n.completed = true,
+            |n| n.collapsed = true,
+            |n| n.kind = BlockKind::H1,
+            |n| n.mirror = NodeId::random(),
+            |n| n.image = "a.png".into(),
+            |n| n.deleted_at = Some(1),
+            |n| n.modified = 42,
+        ];
+        for change in changes {
+            let mut after = base.clone();
+            change(&mut after);
+            for field in Field::ALL {
+                assert_eq!(field.same(&base, &after), Value::of(&base, field) == Value::of(&after, field), "{field:?}");
+            }
+            assert_eq!(Change::diff(&base, &after).len(), 1);
+        }
+        assert!(Change::diff(&base, &base).is_empty() && changed_regs(&base, &base).is_empty());
     }
 }

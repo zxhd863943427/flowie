@@ -25,23 +25,27 @@ serde_json = "1"
 futures = "0.3"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["font-kit", "wayland", "x11", "windows-manifest"] }
 flowie-core = { path = "../flowie-core", default-features = false, features = ["store", "writer-thread"] }
 flowie-doc = { path = "../flowie-doc", default-features = false, features = ["native"] }
 # iCloud sync on macOS (a no-op elsewhere: it builds without its Swift bridge).
 flowie-cloudkit = { path = "../flowie-cloudkit" }
 flowie-sync = { workspace = true, features = ["http"] }
+self-replace = "1.5"
+sha2 = "0.10"
+tempfile = "3"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 http_client = { package = "gpui-pre-http-client", version = "=0.3.14" }
+js-sys = "0.3"
 sqlite-wasm-rs = { version = "0.6", features = ["wasm-bindgen"] }
+wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Window", "Storage"] }
+web-sys = { version = "0.3", features = ["Window", "Location", "Storage"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
 
 # `#[gpui::test]` / `TestAppContext` for session tests (no window server needed).
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

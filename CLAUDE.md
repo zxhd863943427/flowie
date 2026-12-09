@@ -19,7 +19,8 @@ the private release repository (`FLOWIE_PRIVATE_DIR`).
 cargo run -p flowie-app                         # dev run; FLOWIE_DB=/tmp/x.sqlite for a scratch outline
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked
-cargo test --workspace --locked
+cargo nextest run --workspace --locked          # tests (cargo-nextest, as CI runs them); add -E 'test(/name/)' to filter
+cargo test --doc --locked -p midrank -p mathglyph -p outlinemd -p scrollmap -p treeloom --all-features  # doctests (nextest skips them)
 cargo check -p flowie-core -p flowie-sync -p midrank -p mathglyph -p outlinemd -p scrollmap -p treeloom --no-default-features --target wasm32-unknown-unknown
 scripts/ci/check-crates.sh                      # standalone crates (midrank, mathglyph, outlinemd, scrollmap, treeloom) checks
 scripts/ci/check-formats.sh                     # SQLite format snapshot & upsert checks
@@ -48,7 +49,12 @@ packaging, Docker GHCR publishing, and release pipelines.
   ```
 - **Before every commit**: for user-visible changes, add an `## [Unreleased]` entry in **both**
   `CHANGELOG.md` (`Added`/`Changed`/`Fixed`) and `CHANGELOG.zh-CN.md` (`新增`/`变更`/`修复`), which
-  What's New shows in Chinese. Then run `fmt` and `clippy` as above.
+  What's New shows in Chinese. Write changelog entries strictly from the user's perspective—describe
+  direct experience and visible behavior only, without technical or implementation details (no APIs,
+  storage/manifest formats, hashes, or internal architecture). Group entries by module under each
+  section (e.g., `- **Performance**`, `- **UI**`, `- **Editor**`, `- **Sync**`, `- **iOS**` ->
+  `  - **Short title**: ...`), and keep leading bold phrases short and punchy. Then run `fmt` and
+  `clippy` as above.
 - **Before every release**: run the benchmark suite (`just bench-record <X.Y.Z> --summary-en "…" --summary-zh "…"`,
   see [docs/dev/performance.md](docs/dev/performance.md)) to record the versioned snapshot in
   `docs/dev/benchmarks.json` and pass `python3 scripts/bench/record.py --check` before tagging `vX.Y.Z`.
@@ -57,7 +63,7 @@ packaging, Docker GHCR publishing, and release pipelines.
   (`ON CONFLICT … DO UPDATE`), and pass `scripts/ci/check-formats.sh`.
 - **UI text & tutorial**: route strings through `t!(…)` (`crates/flowie-ui/locales/{en,zh-CN}.json`; for iOS,
   `apple/FlowieApp/Resources/Localizable.xcstrings` formatted via `swift scripts/apple/format-xcstrings.swift`),
-  validate with `cargo test -p flowie-ui -p flowie-app i18n`, and add new features to `crates/flowie-app/tutorial/<locale>.md`.
+  validate with `cargo nextest run -p flowie-ui -p flowie-app i18n`, and add new features to `crates/flowie-app/tutorial/<locale>.md`.
 - **Docs scope**: `README.md` and `README.zh-CN.md` cover core features only (never add UX
   polish there). Internal architecture specs live in `docs/dev/`; public bilingual user and build guides live in
   the website repository (`FLOWIE_SITE_DIR`, <https://flowie.org/docs/>). All commands and docs referencing
@@ -82,7 +88,7 @@ always commit `todo.txt` changes in the same commit as the change itself. Never 
 - [docs/dev/workspace.md](docs/dev/workspace.md) — workspace crates, desktop modules, Apple/web layers, data flow
 - [docs/dev/outline-navigation.md](docs/dev/outline-navigation.md) — navigation history, zoom-out positioning, off-screen caret
 - [docs/dev/ui-framework.md](docs/dev/ui-framework.md) — design tokens, themes, fonts, sizes
-- [docs/dev/performance.md](docs/dev/performance.md) — benchmark suites (`bench-core`, `bench-app`, `bench-wiki`) and pre-release `benchmarks.json` snapshots
+- [docs/dev/performance.md](docs/dev/performance.md) — benchmark suites (`bench-core`, `bench-app`, `bench-wiki`, `bench-sync`) and pre-release `benchmarks.json` snapshots
 - [docs/dev/releases.md](docs/dev/releases.md) — desktop releases, Docker GHCR image, crates.io libraries, `flowie.org` sync, external release repos
 - [docs/dev/icloud.md](docs/dev/icloud.md) — CloudKit schema, image `Blob` records, schema deployment
 - [docs/dev/versioning.md](docs/dev/versioning.md) — SemVer, SQLite migrations, package/wire/MCP compatibility

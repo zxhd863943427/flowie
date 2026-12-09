@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rusqlite::{params, Connection};
 
 use super::imports::save_import_state;
-use super::{write_batch, write_import_batch, write_pref, write_sync, ImportState, SyncWrite, LOCAL_META, PREFS};
+use super::{write_batch_with_sync, write_import_batch, write_pref, write_sync, ImportState, SyncWrite, LOCAL_META, PREFS};
 use crate::hlc::{Hlc, REMOVED};
 use crate::tree::{Dirty, Node, NodeId, NodeIdMap};
 
@@ -31,6 +31,8 @@ enum PendingOp {
     Batch {
         dirty: Dirty,
         meta: Vec<(String, String)>,
+        /// Sync metadata written in the same transaction, after the records.
+        sync: Vec<SyncWrite>,
     },
     Pref(String, String, Hlc),
     ImportState(ImportState),
@@ -203,7 +205,8 @@ where
         if pending.is_empty() && meta.is_empty() {
             return;
         }
-        ops.push_back(PendingOp::Batch { dirty: pending.take(), meta: std::mem::take(meta) });
+        let sync = std::mem::take(&mut pending.sync);
+        ops.push_back(PendingOp::Batch { dirty: pending.take(), meta: std::mem::take(meta), sync });
     };
 
     let enqueue = |msg: Msg,
@@ -221,6 +224,13 @@ where
             Msg::Meta(k, v) => {
                 pending_meta.retain(|(key, _)| *key != k);
                 pending_meta.push((k, v));
+                deadline.get_or_insert(Instant::now() + Duration::from_millis(200));
+            }
+            // Bases, cursors and conflict copies touch no table a record write does, so they
+            // join the records' transaction instead of ending the batch: a sync batch's records
+            // and their bases commit together, once, rather than two transactions per record.
+            Msg::Sync(write) if write.commutes_with_records() => {
+                pending.sync.push(write);
                 deadline.get_or_insert(Instant::now() + Duration::from_millis(200));
             }
             Msg::Retry => {
@@ -307,7 +317,7 @@ const RETRY: Duration = Duration::from_secs(1);
 
 fn run_op(conn: &mut Connection, op: &PendingOp) -> rusqlite::Result<()> {
     match op {
-        PendingOp::Batch { dirty, meta } => write_batch(conn, dirty, meta),
+        PendingOp::Batch { dirty, meta, sync } => write_batch_with_sync(conn, dirty, meta, sync),
 
         PendingOp::Pref(key, value, at) => write_pref(conn, key, value, *at),
         PendingOp::ImportState(state) => save_import_state(conn, state),
@@ -351,7 +361,7 @@ fn flush_all(
     if pending.is_empty() && meta.is_empty() {
         return Ok(());
     }
-    write_batch(conn, &pending.snapshot(), meta)?;
+    write_batch_with_sync(conn, &pending.snapshot(), meta, &pending.sync)?;
     *pending = Pending::default();
     meta.clear();
     Ok(())
@@ -365,6 +375,8 @@ struct Pending {
     collapsed: NodeIdMap<bool>,
     removed: NodeIdMap<Hlc>,
     unsent: NodeIdMap<u16>,
+    /// Sync writes that commute with record writes, in the order they came.
+    sync: Vec<SyncWrite>,
 }
 
 impl Pending {
@@ -393,7 +405,7 @@ impl Pending {
     }
 
     fn is_empty(&self) -> bool {
-        self.up.is_empty() && self.collapsed.is_empty() && self.removed.is_empty() && self.unsent.is_empty()
+        self.up.is_empty() && self.collapsed.is_empty() && self.removed.is_empty() && self.unsent.is_empty() && self.sync.is_empty()
     }
 
     fn snapshot(&self) -> Dirty {
@@ -461,7 +473,7 @@ mod tests {
         assert_eq!(out.upserts.iter().find(|n| n.id == a).map(|n| n.collapsed), Some(true));
         assert_eq!(out.upserts.iter().find(|n| n.id == b).map(|n| (n.text.as_str(), n.collapsed)), Some(("updated", false)));
     }
-    use crate::store::{load, load_prefs, open};
+    use crate::store::{load, load_prefs, open, write_batch};
     use crate::ROOT;
 
     #[test]
@@ -509,6 +521,45 @@ mod tests {
         assert_eq!(load_prefs(&conn).unwrap(), [("saved_searches".to_string(), "kept too".to_string(), Hlc::default())]);
         drop(conn);
         std::fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
+    fn sync_metadata_rides_with_the_records_but_sent_stays_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("flowie.sqlite");
+        let writer = Writer::spawn(open(&db).unwrap());
+        let node = |text: &str| {
+            let mut n = Node::new(NodeId::random(), ROOT, crate::rank::between(None, None));
+            n.text = text.into();
+            n
+        };
+        let (x, y) = (node("x"), node("y"));
+        let unsent = |n: &Node| Dirty { upserts: vec![n.clone()], unsent: vec![(n.id, 1)], ..Dirty::default() };
+
+        // A merged sync batch interleaves records and their bases; then the record is sent
+        // while a newer edit to it is still queued.
+        writer.write(unsent(&x));
+        writer.sync(SyncWrite::Base(x.id, "e1".into(), "{}".into()));
+        writer.write(Dirty { upserts: vec![y.clone()], ..Dirty::default() });
+        writer.sync(SyncWrite::Base(y.id, "e2".into(), "{}".into()));
+        writer.sync(SyncWrite::Cursor { remote: "r".into(), cursor: "c1".into() });
+        writer.sync(SyncWrite::Sent(x.id));
+        writer.write(unsent(&x));
+        writer.sync(SyncWrite::Base(x.id, "e3".into(), "{}".into()));
+        writer.flush().unwrap();
+        drop(writer);
+
+        let conn = open(&db).unwrap();
+        let (nodes, _) = load(&conn).unwrap();
+        assert_eq!(nodes.len(), 2);
+        let rows = crate::store::load_sync(&conn).unwrap();
+        assert_eq!(rows.outbox, [x.id], "the edit queued after Sent still has to be sent");
+        let mut bases: Vec<(NodeId, String)> = rows.bases.into_iter().map(|(id, etag, _)| (id, etag)).collect();
+        bases.sort();
+        let mut want = vec![(x.id, "e3".to_string()), (y.id, "e2".to_string())];
+        want.sort();
+        assert_eq!(bases, want, "the latest base wins");
+        assert_eq!(rows.cursors, [("r".to_string(), "c1".to_string())]);
     }
 
     #[test]

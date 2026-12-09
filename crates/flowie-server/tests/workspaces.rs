@@ -154,6 +154,25 @@ fn drivers_push_edits_while_a_pull_waits() {
 }
 
 #[test]
+fn a_driver_pulls_a_catch_up_of_many_batches_whole_and_in_order() {
+    let (url, token) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = Device::start(open(&dir.path().join("a.sqlite")), &url, &token);
+    let page = a.ws.tree.create_at(ROOT, 0, "page");
+    let ids: Vec<_> = (0..1000).map(|i| a.ws.tree.create_at(page, i, &format!("bullet {i}"))).collect();
+    a.ws.commit_with_imports(None, None, None);
+    a.driver.pump(&mut a.ws);
+    a.until(|ws| !ws.sync.has_unsent());
+
+    // Five batches: each next fetch goes out before the one before it is merged.
+    let mut b = Device::start(open(&dir.path().join("b.sqlite")), &url, &token);
+    b.until(|ws| ws.tree.contains(page) && ws.tree.children(page).len() == ids.len());
+    assert_eq!(b.ws.tree.children(page), &ids[..]);
+    b.until(|ws| !ws.sync.has_unsent());
+    assert_eq!(b.driver.phase(&b.ws), flowie_doc::SyncPhase::Synced);
+}
+
+#[test]
 fn a_driver_reports_a_server_it_cant_reach_and_keeps_the_edit() {
     let dir = tempfile::tempdir().unwrap();
     // Nothing listens on this port.

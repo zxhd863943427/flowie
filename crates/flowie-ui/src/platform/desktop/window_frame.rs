@@ -1,6 +1,7 @@
 //! Window decorations on Linux. Flowie asks for server-side decorations, which KDE, sway,
 //! Hyprland and X11 window managers draw. GNOME doesn't offer them on Wayland, so there the
-//! window draws its own (client-side decorations). On macOS and Windows none of this applies.
+//! window draws its own (client-side decorations). On macOS none of this applies; on Windows
+//! only [`hide_popup_border`] does.
 
 use std::cell::Cell;
 
@@ -15,6 +16,35 @@ use crate::platform::{Os, WindowFrameStyle, OS};
 const SHADOW: f32 = 10.;
 const BORDER: f32 = 1.;
 const RESIZE_BAND: f32 = 5.;
+
+/// Windows 11 draws a square one-pixel frame around pop-up windows, which shows around a
+/// rounded panel on a transparent window (the quick capture panel) as a dark outline. Ask
+/// DWM to draw none; the panel draws its own rounded edge. Earlier Windows ignore the request.
+pub fn hide_popup_border(window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE};
+
+        // `Window` also has an inherent `window_handle()` (gpui's own handle), which wins over
+        // the trait method, so name the trait to get the platform handle.
+        let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+        if let RawWindowHandle::Win32(h) = handle.as_raw() {
+            let color: u32 = DWMWA_COLOR_NONE;
+            // SAFETY: the handle is this live window's, and the attribute takes a 4-byte COLORREF.
+            unsafe {
+                DwmSetWindowAttribute(
+                    h.hwnd.get() as windows_sys::Win32::Foundation::HWND,
+                    DWMWA_BORDER_COLOR as u32,
+                    (&color as *const u32).cast(),
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
 
 pub fn client_tiling(window: &Window) -> Option<Tiling> {
     if OS != Os::Linux {

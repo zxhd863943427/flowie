@@ -24,6 +24,7 @@ pub mod drop;
 pub mod find;
 pub mod keys;
 pub mod native;
+pub mod numbering;
 mod outcome;
 mod sync;
 pub mod tutorial;

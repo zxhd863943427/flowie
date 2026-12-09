@@ -1708,6 +1708,52 @@ fn search_inline_expansion_does_not_mutate_collapsed_and_clears_on_query_clear_o
 }
 
 #[gpui::test]
+fn the_footer_lists_backlinks_a_page_at_a_time_and_reads_them_once_per_revision(cx: &mut TestAppContext) {
+    use super::footer::FOOTER_PAGE;
+
+    let session = cx.new(|_| DocumentSession::new(Workspace::new(Tree::new()), None, &[], None));
+    let (target, other, linkers) = session.update(cx, |s, cx| {
+        let target = s.ws.tree.create_at(ROOT, 0, "Target");
+        let other = s.ws.tree.create_at(ROOT, 1, "Other");
+        let linkers: Vec<_> = (0..120).map(|i| s.ws.tree.create_at(other, i, &format!("link {i} to [Target](flowie:{target})"))).collect();
+        s.commit_structure(None, None, None, false, false, cx);
+        (target, other, linkers)
+    });
+    let config = cx.new(|_| ConfigStore::new(AppConfig::default()));
+    let page = cx.new(|cx| NodePage::new(session.clone(), config, target, Default::default(), cx));
+    let window = cx.add_window(|_, _| Root);
+    cx.run_until_parked();
+
+    let first = page.update(cx, |p, cx| {
+        let (links, mirrors, refs) = p.footer_listed(cx);
+        assert_eq!((links, mirrors), (FOOTER_PAGE, 0));
+        assert_eq!(refs.links, linkers, "in outline order");
+        assert!(std::rc::Rc::ptr_eq(&refs, &p.footer_listed(cx).2), "read once while the outline stays the same");
+        refs
+    });
+
+    // An edit elsewhere reads them again; Show more lists the next page and remeasures.
+    session.update(cx, |s, cx| {
+        s.ws.tree.set_text(other, "Other, edited");
+        s.commit_structure(None, None, None, false, false, cx);
+    });
+    page.update(cx, |p, cx| {
+        assert!(!std::rc::Rc::ptr_eq(&first, &p.footer_listed(cx).2));
+        p.heights.edges.1 = Some(300.);
+        p.show_more_footer_refs(cx);
+        assert!(p.heights.edges.1.is_none(), "the footer's height is measured again");
+        assert_eq!(p.footer_listed(cx).0, 2 * FOOTER_PAGE);
+        p.show_more_footer_refs(cx);
+        assert_eq!(p.footer_listed(cx).0, linkers.len());
+    });
+
+    // Another page starts from the first page again.
+    window.update(cx, |_, window, cx| page.update(cx, |p, cx| p.open_zoom(other, false, window, cx))).unwrap();
+    window.update(cx, |_, window, cx| page.update(cx, |p, cx| p.open_zoom(target, false, window, cx))).unwrap();
+    page.update(cx, |p, cx| assert_eq!(p.footer_listed(cx).0, FOOTER_PAGE));
+}
+
+#[gpui::test]
 fn backlink_inline_expansion_is_local_clears_on_zoom_and_invalidates_footer(cx: &mut TestAppContext) {
     let session = cx.new(|_| DocumentSession::new(Workspace::new(Tree::new()), None, &[], None));
     let (target, linker, child, other) = session.update(cx, |s, cx| {
@@ -1949,6 +1995,50 @@ fn reading_mode_locks_edits_while_keeping_folding_todos_links_and_search_working
         p.begin_edit(Target::Text(h.a), 0, false, cx);
         assert_eq!(p.editing_node(), Some(h.a));
     });
+}
+
+#[gpui::test]
+fn a_new_search_leaves_out_the_bullet_the_caret_was_in_unless_it_matches(cx: &mut TestAppContext) {
+    let session = cx.new(|_| DocumentSession::new(Workspace::new(Tree::new()), None, &[], None));
+    let (plain, hit) = session.update(cx, |s, cx| {
+        let plain = s.ws.tree.create_at(ROOT, 0, "plain words");
+        let hit = s.ws.tree.create_at(ROOT, 1, "a needle here");
+        s.commit_structure(None, None, None, false, false, cx);
+        (plain, hit)
+    });
+    let config = cx.new(|_| ConfigStore::new(AppConfig::default()));
+    let page = cx.new(|cx| NodePage::new(session.clone(), config, ROOT, Default::default(), cx));
+    cx.run_until_parked();
+    let rows = |cx: &mut TestAppContext| page.read_with(cx, |p, _| p.rows.iter().map(|r| r.id).collect::<Vec<_>>());
+
+    // The caret sits in a bullet that doesn't match: the search leaves it out, and the edit ends.
+    page.update(cx, |p, cx| {
+        p.set_edit_only(Some(Edit::new(Target::Text(plain), 0)), cx);
+        p.set_query("needle".into(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(rows(cx), [hit]);
+    assert_eq!(page.read_with(cx, |p, _| p.editing_node()), None);
+
+    // The caret sits in one that matches: it stays, and stays while edits make it stop matching.
+    page.update(cx, |p, cx| {
+        p.set_query(String::new(), cx);
+        p.set_edit_only(Some(Edit::new(Target::Text(hit), 0)), cx);
+        p.set_query("needle".into(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(rows(cx), [hit]);
+    assert_eq!(page.read_with(cx, |p, _| p.editing_node()), Some(hit));
+    session.update(cx, |s, _| s.ws.tree.set_text(hit, "a pin here"));
+    page.update(cx, |p, cx| p.refresh(false, cx));
+    cx.run_until_parked();
+    assert_eq!(rows(cx), [hit], "the bullet being edited in the results stays");
+
+    // A different query starts over: the edited bullet no longer matches, so it goes.
+    page.update(cx, |p, cx| p.set_query("needles".into(), cx));
+    cx.run_until_parked();
+    assert!(rows(cx).is_empty());
+    assert_eq!(page.read_with(cx, |p, _| p.editing_node()), None);
 }
 
 #[gpui::test]
@@ -4356,6 +4446,108 @@ fn external_typing_takes_content_fast_path_and_structural_edit_refreshes(cx: &mu
 }
 
 #[gpui::test]
+fn a_mirror_away_from_the_edit_keeps_structural_edits_incremental(cx: &mut TestAppContext) {
+    use flowie_core::{flatten_mapped, ViewOptions};
+
+    let mut tree = Tree::new();
+    let mut articles = Vec::new();
+    for i in 0..4 {
+        let a = tree.create_at(ROOT, i, &format!("Article {i}"));
+        tree.create_at(a, 0, &format!("Child {i}"));
+        articles.push(a);
+    }
+    // A mirror under a folded article, as the tutorial keeps one: no mirror row shows.
+    let holder = articles[3];
+    tree.create_mirror(articles[0], holder, 1).unwrap();
+    tree.set_collapsed(holder, true);
+    let mut ws = Workspace::new(tree);
+    ws.commit_with_imports(None, None, None);
+
+    let session = cx.new(|_| DocumentSession::new(ws, None, &[], None));
+    let config = cx.new(|_| ConfigStore::new(AppConfig::default()));
+    let (page, cx) = cx.add_window_view(|_, cx| NodePage::new(session.clone(), config, ROOT, Default::default(), cx));
+    cx.simulate_resize(gpui::size(gpui::px(960.), gpui::px(640.)));
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |p, _| p.virtual_rows.is_empty()));
+
+    let edit = |cx: &mut gpui::VisualTestContext, change: &dyn Fn(&mut Tree)| {
+        session.update(cx, |s, _| {
+            change(&mut s.ws.tree);
+            let changes = s.ws.tree.journal().to_vec();
+            s.ws.commit_with_imports(None, None, None);
+            changes
+        })
+    };
+    let matches_flatten = |cx: &mut gpui::VisualTestContext| {
+        page.read_with(cx, |p, cx| {
+            let s = p.session.read(cx);
+            let opts = ViewOptions { hide_completed: s.hide_completed, ..Default::default() };
+            p.rows == flatten_mapped(&s.ws.tree, p.zoom, &opts).0
+        })
+    };
+
+    let child = session.read_with(cx, |s, _| s.ws.tree.children(articles[1])[0]);
+    let changes = edit(cx, &|t| {
+        t.create_after(child, "new");
+    });
+    assert!(page.update(cx, |p, cx| p.try_incremental_outline_refresh(&changes, false, cx)), "spliced");
+    assert!(matches_flatten(cx));
+
+    // Unfolding the article that holds the mirror would bring its rows in: read the page again.
+    let changes = edit(cx, &|t| t.set_collapsed(holder, false));
+    assert!(!page.update(cx, |p, cx| p.try_incremental_outline_refresh(&changes, false, cx)));
+}
+
+#[gpui::test]
+fn edits_from_outside_the_page_splice_its_rows(cx: &mut TestAppContext) {
+    use flowie_core::{flatten_mapped, ViewOptions};
+
+    let mut tree = Tree::new();
+    let mut articles = Vec::new();
+    for i in 0..6 {
+        let a = tree.create_at(ROOT, i, &format!("Article {i}"));
+        tree.create_at(a, 0, &format!("Child {i}"));
+        articles.push(a);
+    }
+    let mut ws = Workspace::new(tree);
+    ws.commit_with_imports(None, None, None);
+
+    let session = cx.new(|_| DocumentSession::new(ws, None, &[], None));
+    let config = cx.new(|_| ConfigStore::new(AppConfig::default()));
+    let (page, cx) = cx.add_window_view(|_, cx| NodePage::new(session.clone(), config, ROOT, Default::default(), cx));
+    cx.simulate_resize(gpui::size(gpui::px(960.), gpui::px(640.)));
+    cx.run_until_parked();
+
+    // What the agent and imports do: change the tree, then commit with no page as the origin.
+    let external = |cx: &mut gpui::VisualTestContext, label: &str, change: &dyn Fn(&mut Tree)| {
+        let before = page.read_with(cx, |p, _| p.full_refreshes);
+        session.update(cx, |s, cx| {
+            change(&mut s.ws.tree);
+            s.commit_structure(None, None, None, false, false, cx);
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |p, cx| {
+            let s = p.session.read(cx);
+            let opts = ViewOptions { hide_completed: s.hide_completed, ..Default::default() };
+            assert_eq!(p.rows, flatten_mapped(&s.ws.tree, p.zoom, &opts).0, "{label}: rows diverged from a fresh flatten");
+            assert_eq!(p.full_refreshes, before, "{label}: spliced, not read again");
+        });
+    };
+
+    let child = session.read_with(cx, |s, _| s.ws.tree.children(articles[2])[0]);
+    external(cx, "create", &|t| {
+        t.create_after(child, "from the agent");
+    });
+    external(cx, "move", &|t| {
+        t.move_to(child, articles[4], 0);
+    });
+    external(cx, "fold", &|t| t.set_collapsed(articles[1], true));
+    external(cx, "trash", &|t| {
+        t.trash(articles[3]);
+    });
+}
+
+#[gpui::test]
 fn incremental_outline_splice_matches_fresh_flatten_and_keeps_leaving_invariants(cx: &mut TestAppContext) {
     use flowie_core::{flatten_mapped, ViewOptions};
 
@@ -4556,5 +4748,213 @@ fn offscreen_jump_and_typing_does_not_build_pos_index(cx: &mut TestAppContext) {
 
     page.read_with(cx, |p, _| {
         assert!(!p.display_pos.is_ready(), "single off-screen edit must not allocate full 250k PosIndex");
+    });
+}
+
+#[gpui::test]
+fn a_followed_row_far_below_the_drawn_rows_comes_into_view(cx: &mut TestAppContext) {
+    // Long wrapped paragraphs the list hasn't drawn yet, then a folded branch an agent
+    // writes into: following it unfolds the branch and must scroll all the way to the row.
+    let mut tree = Tree::new();
+    for i in 0..120 {
+        let text = if i % 3 == 0 { format!("paragraph {i} {}", "word ".repeat(60)) } else { format!("short {i}") };
+        tree.create_at(ROOT, i, &text);
+    }
+    let branch = tree.create_at(ROOT, 120, "folded branch");
+    for i in 0..5 {
+        tree.create_at(branch, i, &format!("hidden {i}"));
+    }
+    tree.set_collapsed(branch, true);
+    let mut ws = Workspace::new(tree);
+    ws.commit_with_imports(None, None, None);
+    let session = cx.new(|_| DocumentSession::new(ws, None, &[], None));
+    let config = cx.new(|_| ConfigStore::new(AppConfig::default()));
+    let (page, cx) = cx.add_window_view(|_, cx| NodePage::new(session.clone(), config, ROOT, Default::default(), cx));
+    cx.simulate_resize(gpui::size(gpui::px(960.), gpui::px(640.)));
+    cx.run_until_parked();
+
+    let target = session.update(cx, |s, cx| {
+        let target = s.ws.tree.create_at(branch, 0, "from the agent");
+        s.commit_structure(None, None, None, true, true, cx);
+        s.ws.tree.set_collapsed(branch, false);
+        s.ws.tree.take_journal();
+        target
+    });
+    page.update(cx, |p, cx| {
+        p.refresh(false, cx);
+        p.reveal_followed(target);
+    });
+    // The test window draws only when notified; the app asks for animation frames instead.
+    for _ in 0..8 {
+        page.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    page.read_with(cx, |p, _| {
+        assert!(p.row_on_screen(target), "followed row is off screen at {:?}", p.list.logical_scroll_top());
+        assert!(p.follow_row.is_none(), "following stops once the row shows");
+    });
+}
+
+#[gpui::test]
+fn a_large_page_refines_its_heights_between_frames(cx: &mut TestAppContext) {
+    let mut tree = Tree::new();
+    for i in 0..3000 {
+        let text = if i % 4 == 0 { format!("paragraph {i} {}", "word ".repeat(40)) } else { format!("row {i}") };
+        tree.create_at(ROOT, i, &text);
+    }
+    let session = cx.new(|_| DocumentSession::new(Workspace::new(tree), None, &[], None));
+    let config = cx.new(|_| ConfigStore::new(AppConfig::default()));
+    let (page, cx) = cx.add_window_view(|_, cx| NodePage::new(session.clone(), config, ROOT, Default::default(), cx));
+    cx.simulate_resize(gpui::size(gpui::px(960.), gpui::px(640.)));
+    cx.run_until_parked();
+    page.read_with(cx, |p, cx| {
+        assert!(p.heights.refined_count < p.display.len(), "a large page isn't refined in its first frame");
+        assert!(!p.is_animating(), "refinement asks for no frames");
+        assert!(p.needs_height_refinement(cx));
+    });
+    for _ in 0..400 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        if page.read_with(cx, |p, _| p.heights.refined_count >= p.display.len()) {
+            break;
+        }
+    }
+    page.read_with(cx, |p, _| {
+        assert_eq!(p.heights.refined_count, p.display.len(), "refined between frames");
+        assert!(p.refine_task.is_none(), "the task ends with the work");
+    });
+}
+
+#[gpui::test]
+fn search_results_take_edits_from_outside_the_page_and_folds_row_by_row(cx: &mut TestAppContext) {
+    use flowie_core::flatten::FilterRows;
+
+    let mut tree = Tree::new();
+    let mut notes = Vec::new();
+    for i in 0..8 {
+        let n = tree.create_at(ROOT, i, &format!("note {i}"));
+        tree.create_at(n, 0, &format!("needle under {i}"));
+        tree.create_at(n, 1, &format!("hay under {i}"));
+        notes.push(n);
+    }
+    let mut ws = Workspace::new(tree);
+    ws.commit_with_imports(None, None, None);
+    let session = cx.new(|_| DocumentSession::new(ws, None, &[], None));
+    let config = cx.new(|_| ConfigStore::new(AppConfig::default()));
+    let (page, cx) = cx.add_window_view(|_, cx| NodePage::new(session.clone(), config, ROOT, Default::default(), cx));
+    cx.simulate_resize(gpui::size(gpui::px(960.), gpui::px(640.)));
+    page.update(cx, |p, cx| p.set_query("needle".into(), cx));
+    cx.run_until_parked();
+
+    let check = |cx: &mut gpui::VisualTestContext, label: &str| {
+        page.read_with(cx, |p, cx| {
+            let s = p.session.read(cx);
+            let opts = p.view_options(cx);
+            let mut scan = FilterRows::new(&s.ws.tree, p.zoom, opts.query.clone().unwrap(), opts.hide_completed)
+                .with_expansion(opts.search_expanded.clone(), opts.keep_visible);
+            scan.advance(&s.ws.tree, usize::MAX);
+            assert_eq!(p.rows, scan.finish().0, "{label}: rows differ from a fresh scan");
+        });
+    };
+    let external = |cx: &mut gpui::VisualTestContext, label: &str, change: &dyn Fn(&mut Tree)| {
+        let before = page.read_with(cx, |p, _| p.full_refreshes);
+        session.update(cx, |s, cx| {
+            change(&mut s.ws.tree);
+            s.commit_structure(None, None, None, false, false, cx);
+        });
+        cx.run_until_parked();
+        check(cx, label);
+        assert_eq!(page.read_with(cx, |p, _| p.full_refreshes), before, "{label}: matched row by row");
+    };
+    let hay = session.read_with(cx, |s, _| s.ws.tree.children(notes[3])[1]);
+    external(cx, "a text change makes a row match", &|t| t.set_text(hay, "needle now"));
+    external(cx, "a new row that doesn't match stays out", &|t| {
+        t.create_at(notes[5], 0, "plain");
+    });
+    external(cx, "a new matching row comes in", &|t| {
+        t.create_at(notes[6], 0, "another needle");
+    });
+    external(cx, "a matching row leaves", &|t| {
+        let needle = t.children(notes[1])[0];
+        t.trash(needle);
+    });
+
+    // Opening a result in place shows what is below it, then hides it again.
+    let before = page.read_with(cx, |p, _| p.full_refreshes);
+    page.update(cx, |p, cx| p.toggle_fold(notes[2], cx));
+    check(cx, "opened in the results");
+    page.update(cx, |p, cx| p.toggle_fold(notes[2], cx));
+    check(cx, "closed in the results");
+    assert_eq!(page.read_with(cx, |p, _| p.full_refreshes), before, "folds in the results match row by row");
+}
+
+#[gpui::test]
+fn edits_of_hundreds_of_bullets_splice_the_rows(cx: &mut TestAppContext) {
+    use flowie_core::{flatten_mapped, ViewOptions};
+
+    let mut tree = Tree::new();
+    let mut articles = Vec::new();
+    for i in 0..20 {
+        let a = tree.create_at(ROOT, i, &format!("Article {i}"));
+        tree.create_at(a, 0, &format!("Child {i}"));
+        articles.push(a);
+    }
+    let mut ws = Workspace::new(tree);
+    ws.commit_with_imports(None, None, None);
+    let session = cx.new(|_| DocumentSession::new(ws, None, &[], None));
+    let config = cx.new(|_| ConfigStore::new(AppConfig::default()));
+    let (page, cx) = cx.add_window_view(|_, cx| NodePage::new(session.clone(), config, ROOT, Default::default(), cx));
+    cx.simulate_resize(gpui::size(gpui::px(960.), gpui::px(640.)));
+    cx.run_until_parked();
+
+    let check = |cx: &mut gpui::VisualTestContext, label: &str, before: usize| {
+        page.read_with(cx, |p, cx| {
+            let s = p.session.read(cx);
+            let opts = ViewOptions { hide_completed: s.hide_completed, ..Default::default() };
+            assert_eq!(p.rows, flatten_mapped(&s.ws.tree, p.zoom, &opts).0, "{label}: rows diverged from a fresh flatten");
+            assert_eq!(p.full_refreshes, before, "{label}: spliced, not read again");
+        });
+    };
+    let local = |cx: &mut gpui::VisualTestContext, label: &str, change: &dyn Fn(&mut Tree)| {
+        let before = page.read_with(cx, |p, _| p.full_refreshes);
+        page.update(cx, |p, cx| {
+            p.session.update(cx, |s, _| change(&mut s.ws.tree));
+            p.commit_structure(None, false, cx);
+        });
+        cx.run_until_parked();
+        check(cx, label, before);
+    };
+    let external = |cx: &mut gpui::VisualTestContext, label: &str, change: &dyn Fn(&mut Tree)| {
+        let before = page.read_with(cx, |p, _| p.full_refreshes);
+        session.update(cx, |s, cx| {
+            change(&mut s.ws.tree);
+            s.commit_structure(None, None, None, false, false, cx);
+        });
+        cx.run_until_parked();
+        check(cx, label, before);
+    };
+
+    let a3 = articles[3];
+    local(cx, "paste 500 bullets", &|t| {
+        for i in 0..500 {
+            t.create_at(ROOT, 4 + i, &format!("pasted {i}"));
+        }
+    });
+    local(cx, "indent 300 of them", &|t| {
+        let pasted: Vec<NodeId> = t.children(ROOT)[4..304].to_vec();
+        for (i, id) in pasted.into_iter().enumerate() {
+            t.move_to(id, a3, 1 + i);
+        }
+    });
+    external(cx, "an import adds 400 under another article", &|t| {
+        for i in 0..400 {
+            t.create_at(articles[10], i, &format!("imported {i}"));
+        }
+    });
+    external(cx, "an agent trashes the 400", &|t| {
+        let imported: Vec<NodeId> = t.children(articles[10])[..400].to_vec();
+        for id in imported {
+            t.trash(id);
+        }
     });
 }

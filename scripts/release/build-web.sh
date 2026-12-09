@@ -6,16 +6,26 @@
 # Needs the wasm32-unknown-unknown target and rustup's llvm-tools (see scripts/ci/wasm-check.sh).
 set -eu
 cd "$(dirname "$0")/../.."
+bash scripts/ci/ensure-web-tools.sh wasm-bindgen
 version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
-tools="$PWD/target/wasm-tools/$version"
-if [ ! -x "$tools/bin/wasm-bindgen" ]; then
-    cargo install wasm-bindgen-cli --version "$version" --locked --root "$tools"
+for tool_bin in "$PWD/target/wasm-tools/$version/bin" "$PWD/target/wasm-tools"/binaryen-*/bin "$PWD/target/wasm-tools"/cargo-about-*/bin; do
+    if [ -d "$tool_bin" ]; then
+        PATH="$tool_bin:$PATH"
+    fi
+done
+export PATH
+wasm_bindgen=$(command -v wasm-bindgen)
+if [ "${FLOWIE_WEB_FAST:-0}" = "1" ]; then
+    export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-off}"
+    export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}"
 fi
 host=$(rustc -vV | sed -n 's/^host: //p')
 AR_wasm32_unknown_unknown="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-ar" \
     cargo rustc -p flowie-app --no-default-features --lib --crate-type cdylib --target wasm32-unknown-unknown --release --locked
-"$tools/bin/wasm-bindgen" --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/flowie_app.wasm
-if command -v wasm-opt >/dev/null 2>&1; then
+"$wasm_bindgen" --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/flowie_app.wasm
+if [ "${FLOWIE_WEB_FAST:-0}" = "1" ]; then
+    echo "FLOWIE_WEB_FAST=1: skipping wasm-opt"
+elif command -v wasm-opt >/dev/null 2>&1; then
     wasm-opt -Os \
         --enable-bulk-memory \
         --enable-nontrapping-float-to-int \

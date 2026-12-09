@@ -4,8 +4,8 @@ All cross-repository commands are controlled via environment variables (`FLOWIE_
 
 ## Desktop releases and Homebrew
 
-- **Test packages**: run **Desktop Packages** (`.github/workflows/release.yml`) manually on a branch or tag; it uploads workflow artifacts and publishes nothing.
-- **Releases**: push a `vX.Y.Z` or `vX.Y.Z-rc.N` tag that matches `Cargo.toml` and both changelogs. The workflow builds and smoke-tests the macOS universal zip and the Windows and Linux preview packages, then publishes the GitHub release (RCs as prereleases) and updates the Homebrew cask via `FLOWIE_TAP_REPO` (`scripts/release/update-tap-cask.sh`).
+- **Test packages**: run **Desktop Packages** (`.github/workflows/release.yml`) manually on a branch or tag (optionally selecting a single `platform`: `all`, `macos`, `windows`, or `linux`); it uploads workflow artifacts and publishes nothing.
+- **Releases**: push a `vX.Y.Z` or `vX.Y.Z-rc.N` tag that matches `Cargo.toml` and both changelogs. The workflow builds and smoke-tests the macOS universal zip and the Windows and Linux preview packages, then publishes the GitHub release (RCs as prereleases) and updates the Homebrew cask via `FLOWIE_TAP_REPO` (`scripts/release/update-tap-cask.sh`). Hosting the latest desktop archives and update manifests (`updates/latest.json`, `updates/candidate.json`) on Cloudflare R2 (`media.flowie.org`) and `flowie.org/updates/` runs in `$FLOWIE_SITE_DIR` (`scripts/sync-r2.mjs`, `scripts/sync-upstream.mjs`).
 - **macOS signing**: with the `APPLE_DEVELOPER_ID_*` and `APPLE_NOTARY_*` repository secrets set, the app is Developer ID signed and notarized; without them it is ad-hoc signed.
 
 ## Docker image (`flowie-server`)

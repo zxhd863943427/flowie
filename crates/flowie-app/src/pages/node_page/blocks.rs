@@ -39,22 +39,25 @@ impl NodePage {
         let ids = self.block_roots(cx).or_else(|| self.editing_node().map(|id| vec![id])).unwrap_or_default();
         let zoom = self.zoom;
         if !self.query.is_empty() {
-            let mut changed = false;
+            let mut changed = Vec::new();
             {
                 let s = self.session.read(cx);
                 for id in ids {
                     let src = s.ws.tree.source(id);
                     if id != zoom && s.ws.tree.has_children(src) {
-                        if collapsed {
-                            changed |= self.search_expanded.remove(&id) | self.search_expanded.remove(&src);
+                        let flipped = if collapsed {
+                            self.search_expanded.remove(&id) | self.search_expanded.remove(&src)
                         } else {
-                            changed |= self.search_expanded.insert(id);
+                            self.search_expanded.insert(id)
+                        };
+                        if flipped {
+                            changed.push(id);
                         }
                     }
                 }
             }
-            if changed {
-                self.refresh(true, cx);
+            if !changed.is_empty() {
+                self.refresh_search_rows(&changed, true, cx);
                 cx.notify();
             }
             return;
@@ -93,7 +96,7 @@ impl NodePage {
             if !was_expanded {
                 self.search_expanded.insert(id);
             }
-            self.refresh(true, cx);
+            self.refresh_search_rows(&[id], true, cx);
             cx.notify();
             return;
         }

@@ -643,9 +643,28 @@ pub fn date_len(s: &str) -> Option<usize> {
     (1..=max_day).contains(&day).then_some(10)
 }
 
+/// Whether `s` holds the shape of an ISO date (`DDDD-DD-DD`, digits) anywhere: a cheap test
+/// before parsing it, since a dash alone is common in English text (a third of the bullets
+/// in an English Wikipedia outline).
+pub fn has_date_shape(s: &str) -> bool {
+    let b = s.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    // `d` is the first dash of `YYYY-MM-DD`, so 4 <= d and d + 6 <= len.
+    let mut from = 4;
+    while from + 6 <= b.len() {
+        let Some(rel) = memchr::memchr(b'-', &b[from..b.len() - 5]) else { return false };
+        let d = from + rel;
+        if b[d + 3] == b'-' && digits(d - 4..d) && digits(d + 1..d + 3) && digits(d + 4..d + 6) {
+            return true;
+        }
+        from = d + 1;
+    }
+    false
+}
+
 /// All ISO dates in `s`.
 pub fn dates(s: &str) -> Vec<&str> {
-    if s.len() < 10 || !s.contains('-') {
+    if !has_date_shape(s) {
         return Vec::new();
     }
     parse(s).into_iter().filter(|r| r.kind == Kind::Date).map(|r| &s[r.range]).collect()
@@ -1002,6 +1021,21 @@ pub fn link_trigger_close_bytes(after_caret: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn date_shape_is_found_wherever_a_date_could_be() {
+        for yes in ["2026-12-08", "on 2026-12-08", "2026-12-08 then", "a-b 2026-12-08", "日期 2026-02-30 无效也算形状", "--2026-12-08"]
+        {
+            assert!(has_date_shape(yes), "{yes}");
+        }
+        for no in ["", "2026-12-0", "well-known", "2026/12/08", "20261-2-08", "x-2026-1-08", "a 2026-12-0b", "一-二-三四五六七八九"]
+        {
+            assert!(!has_date_shape(no), "{no}");
+        }
+        // The shape alone is what's tested; the parser still checks the calendar.
+        assert!(dates("due 2026-02-30").is_empty());
+        assert_eq!(dates("well-known, due 2026-12-08."), ["2026-12-08"]);
+    }
 
     #[test]
     fn parse_inline_query_extracts_trimmed_expr_and_rejects_non_queries() {

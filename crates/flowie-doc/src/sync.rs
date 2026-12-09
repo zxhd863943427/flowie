@@ -49,8 +49,9 @@ pub struct LostCopy {
 pub struct SyncState {
     /// Records changed here and not saved to the backend yet.
     outbox: BTreeSet<NodeId>,
-    /// The backend's version of each record last seen, with its etag.
-    bases: HashMap<NodeId, (String, NodeRecord)>,
+    /// The backend's version of each record last seen: etag and record JSON, parsed only when
+    /// sync reads it (a merge, a conflict), not for every record when the outline opens.
+    bases: HashMap<NodeId, (String, Box<str>)>,
     /// Where pulling left off, by backend.
     cursors: HashMap<String, String>,
     /// The backend syncing now (`Workspace::set_sync_remote`).
@@ -81,7 +82,7 @@ impl SyncState {
     pub(crate) fn load(rows: SyncRows) -> Self {
         SyncState {
             outbox: rows.outbox.into_iter().collect(),
-            bases: rows.bases.into_iter().filter_map(|(id, etag, json)| Some((id, (etag, serde_json::from_str(&json).ok()?)))).collect(),
+            bases: rows.bases.into_iter().map(|(id, etag, json)| (id, (etag, json.into_boxed_str()))).collect(),
             cursors: rows.cursors.into_iter().collect(),
             lost: rows.lost.into_iter().map(|(id, field, value, at)| LostCopy { id, field, value, at }).collect(),
             ..SyncState::default()
@@ -214,7 +215,7 @@ impl Workspace {
     /// applied, though its version was noted as seen. Take it from that version.
     pub(crate) fn recover_held(&mut self, meta: &[(String, String)]) {
         let Some(id) = meta.iter().find(|(k, _)| k == HELD_META).and_then(|(_, v)| v.parse::<NodeId>().ok()) else { return };
-        if let Some((_, base)) = self.sync.bases.get(&id).cloned() {
+        if let Some((_, base)) = self.base(id) {
             let merged = match local_record(&self.tree, id) {
                 Some(local) => merge(&local, &base),
                 None => base,
@@ -282,13 +283,14 @@ impl RecordStore for Workspace {
     }
 
     fn base(&self, id: NodeId) -> Option<(String, NodeRecord)> {
-        self.sync.bases.get(&id).cloned()
+        let (etag, json) = self.sync.bases.get(&id)?;
+        Some((etag.clone(), serde_json::from_str(json).ok()?))
     }
 
     fn set_base(&mut self, id: NodeId, etag: String, record: NodeRecord) {
         let json = serde_json::to_string(&record).expect("a record is plain data");
-        self.save_sync(SyncWrite::Base(id, etag.clone(), json));
-        self.sync.bases.insert(id, (etag, record));
+        self.sync.bases.insert(id, (etag.clone(), json.as_str().into()));
+        self.save_sync(SyncWrite::Base(id, etag, json));
     }
 
     fn cursor(&self) -> Option<String> {

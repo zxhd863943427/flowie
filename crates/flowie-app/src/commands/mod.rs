@@ -205,6 +205,7 @@ pub trait CommandHost {
     fn save_current_search(&mut self, window: &mut Window, cx: &mut App);
     fn open_today_journal(&mut self, window: &mut Window, cx: &mut App);
     fn toast(&mut self, msg: String, cx: &mut App);
+    fn check_for_updates(&mut self, window: &mut Window, cx: &mut App);
     fn open_url(&self, url: &str, cx: &mut App);
     fn quit(&mut self, window: &mut Window, cx: &mut App);
 
