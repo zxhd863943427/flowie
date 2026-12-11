@@ -1077,8 +1077,7 @@ impl Render for QuickCapturePanel {
                 .capture_key_down(cx.listener(Self::on_capture_key_down))
                 .on_action(cx.listener(Self::on_dispatch_action))
                 .size_full()
-                .rounded(theme.radius.lg)
-                .when(platform::OS == Os::Windows, |d| d.border_1().border_color(theme.colors.border))
+                .rounded(theme.radius.xl)
                 .overflow_hidden()
                 .child(card)
                 .into_any_element();

@@ -17,28 +17,50 @@ const SHADOW: f32 = 10.;
 const BORDER: f32 = 1.;
 const RESIZE_BAND: f32 = 5.;
 
-/// Windows 11 draws a square one-pixel frame around pop-up windows, which shows around a
-/// rounded panel on a transparent window (the quick capture panel) as a dark outline. Ask
-/// DWM to draw none; the panel draws its own rounded edge. Earlier Windows ignore the request.
+/// gpui-windows creates `WindowKind::PopUp` with style `0` (`WS_OVERLAPPED`), causing
+/// `CreateWindowExW` to add `WS_CAPTION` (`WS_BORDER | WS_DLGFRAME`) and `WS_EX_WINDOWEDGE`,
+/// while `WM_NCCALCSIZE` only clears the top caption. Switching to `WS_POPUP` +
+/// `SWP_FRAMECHANGED` removes the non-client frame on both Windows 10 and Windows 11, and
+/// `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE` is kept as a Windows 11 fallback.
 pub fn hide_popup_border(window: &Window) {
     #[cfg(target_os = "windows")]
     {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_WINDOWEDGE, WS_POPUP, WS_THICKFRAME,
+        };
 
         // `Window` also has an inherent `window_handle()` (gpui's own handle), which wins over
         // the trait method, so name the trait to get the platform handle.
         let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
         if let RawWindowHandle::Win32(h) = handle.as_raw() {
+            let hwnd = h.hwnd.get() as windows_sys::Win32::Foundation::HWND;
             let color: u32 = DWMWA_COLOR_NONE;
-            // SAFETY: the handle is this live window's, and the attribute takes a 4-byte COLORREF.
+            // SAFETY: `hwnd` is this live window's handle; style updates and `DwmSetWindowAttribute`
+            // operate on valid Win32 window state and a 4-byte `COLORREF`.
             unsafe {
-                DwmSetWindowAttribute(
-                    h.hwnd.get() as windows_sys::Win32::Foundation::HWND,
-                    DWMWA_BORDER_COLOR as u32,
-                    (&color as *const u32).cast(),
-                    std::mem::size_of::<u32>() as u32,
+                let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+                let popup_style = (style & !(WS_CAPTION | WS_BORDER | WS_DLGFRAME | WS_THICKFRAME)) | WS_POPUP;
+                SetWindowLongW(hwnd, GWL_STYLE, popup_style as i32);
+
+                let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                if ex_style & WS_EX_WINDOWEDGE != 0 {
+                    SetWindowLongW(hwnd, GWL_EXSTYLE, (ex_style & !WS_EX_WINDOWEDGE) as i32);
+                }
+
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                 );
+
+                DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR as u32, (&color as *const u32).cast(), std::mem::size_of::<u32>() as u32);
             }
         }
     }

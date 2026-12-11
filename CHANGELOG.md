@@ -21,6 +21,8 @@ Homebrew cask follows the newest version, including candidates.
   - **macOS auto-update**: In-app updates on Mac now pick the package matching your chip architecture and install directly from the `.dmg` disk image.
 - **Browser**
   - **Upright math**: Formulas in the web version no longer draw numbers, brackets and operators in italics.
+- **Windows**
+  - **Quick capture border**: The floating quick capture window no longer shows a dark rectangular frame on Windows 10 or a doubled outline at the rounded corners.
 
 ## [1.2.3] - 2026-12-10
 
